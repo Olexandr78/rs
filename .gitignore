@@ -1,0 +1,8 @@
+/build/
+/cmake-build-*/
+/.cache/
+*.user
+*.suo
+*.log
+.DS_Store
+Thumbs.db
