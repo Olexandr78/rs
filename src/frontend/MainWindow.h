@@ -4,6 +4,7 @@
 
 #include <QMainWindow>
 #include <QStringList>
+#include <QVector>
 
 class QLabel;
 class QListWidget;
