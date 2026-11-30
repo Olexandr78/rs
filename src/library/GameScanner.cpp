@@ -1,5 +1,7 @@
 #include "GameScanner.h"
 
+#include <algorithm>
+
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
