@@ -426,17 +426,65 @@ void MainWindow::importGameToSavedLibrary()
         return;
     }
 
-    const QFileInfo info(source);
-    QString destination = destinationDir + "/" + info.fileName();
-    if (QFileInfo::exists(destination)) {
-        QMessageBox::warning(this, "Already imported",
-            "A file with this name already exists in Saved Games. The existing copy was not overwritten.");
-        return;
+    // CUE files refer to separate track files. Import the complete set,
+    // not just the small text index, or the saved copy will be unusable.
+    const QFileInfo selected(source);
+    QStringList filesToCopy;
+    if (selected.suffix().compare("cue", Qt::CaseInsensitive) == 0) {
+        QFile cue(source);
+        if (!cue.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            QMessageBox::critical(this, "Import failed", "Could not read the CUE sheet.");
+            return;
+        }
+        const QString cueText = QString::fromUtf8(cue.readAll());
+        const QRegularExpression fileLine(
+            R"(^\s*FILE\s+"?([^"\r\n]+?)"?\s+(?:BINARY|MOTOROLA|WAVE)\s*$)",
+            QRegularExpression::CaseInsensitiveOption | QRegularExpression::MultilineOption);
+        auto it = fileLine.globalMatch(cueText);
+        while (it.hasNext()) {
+            const QString relativeTrack = it.next().captured(1).trimmed();
+            const QString trackPath = QDir(selected.absolutePath()).filePath(relativeTrack);
+            if (!QFileInfo::exists(trackPath)) {
+                QMessageBox::critical(this, "Import failed",
+                    "The CUE references a missing track:\n" + trackPath);
+                return;
+            }
+            if (!filesToCopy.contains(trackPath))
+                filesToCopy.append(trackPath);
+        }
+        if (filesToCopy.isEmpty()) {
+            QMessageBox::critical(this, "Import failed", "No FILE tracks were found in this CUE sheet.");
+            return;
+        }
+        filesToCopy.append(source);
+    } else {
+        filesToCopy.append(source);
+        if (selected.suffix().compare("bin", Qt::CaseInsensitive) == 0) {
+            const QString cuePath = selected.absolutePath() + "/" + selected.completeBaseName() + ".cue";
+            if (QFileInfo::exists(cuePath))
+                filesToCopy.append(cuePath);
+        }
     }
-    if (!QFile::copy(source, destination)) {
-        QMessageBox::critical(this, "Import failed",
-            "Could not copy the selected file. Check free disk space and file permissions.");
-        return;
+
+    QStringList createdFiles;
+    for (const QString &inputPath : filesToCopy) {
+        const QString outputPath = destinationDir + "/" + QFileInfo(inputPath).fileName();
+        if (QFileInfo::exists(outputPath)) {
+            for (const QString &created : createdFiles)
+                QFile::remove(created);
+            QMessageBox::warning(this, "Already imported",
+                "A file named " + QFileInfo(inputPath).fileName()
+                + " already exists. Nothing was overwritten.");
+            return;
+        }
+        if (!QFile::copy(inputPath, outputPath)) {
+            for (const QString &created : createdFiles)
+                QFile::remove(created);
+            QMessageBox::critical(this, "Import failed",
+                "Could not copy " + inputPath + ". Check free disk space and permissions.");
+            return;
+        }
+        createdFiles.append(outputPath);
     }
 
     if (!m_gameFolders.contains(destinationDir)) {
@@ -447,7 +495,8 @@ void MainWindow::importGameToSavedLibrary()
     rescanLibrary();
     rescanSavedGames();
     QMessageBox::information(this, "Game imported",
-        "The game image was copied to Saved Games and added to the library. The original file was left untouched.");
+        QString("Copied %1 file(s) into Saved Games. The original files were not changed.")
+            .arg(createdFiles.size()));
 }
 
 void MainWindow::showDiscDrives()
