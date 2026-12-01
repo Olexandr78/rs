@@ -16,6 +16,10 @@ qt_add_executable(RetroStation
     src/library/GameScanner.cpp
     src/library/GameScanner.h
     src/library/GameEntry.h
+    src/storage/MemoryCardManager.cpp
+    src/storage/MemoryCardManager.h
+    src/storage/DiscDriveManager.cpp
+    src/storage/DiscDriveManager.h
 )
 
 target_include_directories(RetroStation PRIVATE src)
