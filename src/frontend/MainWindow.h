@@ -25,6 +25,9 @@ private:
     void addGameFolder();
     void rescanLibrary();
     void showSelectedGame();
+    void importGameToSavedLibrary();
+    void showDiscDrives();
+    void manageMemoryCards();
 
     QStringList m_gameFolders;
     QVector<GameEntry> m_games;
