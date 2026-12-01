@@ -2,7 +2,7 @@
 
 #include "../library/GameScanner.h"
 #include "../storage/DiscDriveManager.h"
-#include "../storage/MemoryCardManager.h""
+#include "../storage/MemoryCardManager.h"
 
 #include <QDir>
 #include <QAction>
@@ -18,6 +18,8 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QSizePolicy>
@@ -467,35 +469,49 @@ void MainWindow::showDiscDrives()
 void MainWindow::manageMemoryCards()
 {
     MemoryCardManager manager;
-    const QStringList existing = manager.cards();
-    QString summary = QString("Memory card folder:\\n%1\\n\\n").arg(manager.cardsDirectory());
-    if (existing.isEmpty()) {
-        summary += "No .mc cards found yet.\\n";
-    } else {
-        summary += "Available cards:\\n";
-        for (const QString &card : existing) {
-            const QString path = manager.cardsDirectory() + "/" + card;
-            summary += QString("%1 — %2\\n").arg(
-                card, manager.isValidCard(path) ? "valid 128 KiB card" : "invalid card");
-        }
-    }
+    const QStringList actions = {"Create blank .mc", "Import .mc", "Export .mc", "Open card folder"};
+    bool accepted = false;
+    const QString action = QInputDialog::getItem(this, "PS1 Memory Cards",
+        "Choose an operation:", actions, 0, false, &accepted);
+    if (!accepted) return;
 
-    const auto answer = QMessageBox::question(
-        this, "PS1 Memory Cards", summary + "\\nCreate a new blank .mc memory card?",
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-    if (answer == QMessageBox::Yes) {
-        const QString name = QString("Memory Card %1").arg(existing.size() + 1);
-        const QString created = manager.createCard(name);
-        if (created.isEmpty()) {
-            QMessageBox::critical(this, "Memory card", "Could not create the .mc file.");
+    if (action == actions.at(0)) {
+        const QString name = QInputDialog::getText(this, "Create card", "Card name:",
+            QLineEdit::Normal, "Memory Card 1", &accepted);
+        if (!accepted || name.trimmed().isEmpty()) return;
+        const QString path = manager.createCard(name);
+        if (path.isEmpty()) QMessageBox::critical(this, "Memory Card", "Could not create the file.");
+        else QMessageBox::information(this, "Created", "128 KiB PS1 card created:\n" + path);
+        return;
+    }
+    if (action == actions.at(1)) {
+        const QString source = QFileDialog::getOpenFileName(this, "Import memory card", {}, "PS1 cards (*.mc)");
+        if (source.isEmpty()) return;
+        if (!manager.isValidCard(source)) {
+            QMessageBox::warning(this, "Invalid card", "Expected a 131072-byte raw PS1 card with MC signature.");
             return;
         }
-        QMessageBox::information(this, "Memory card created",
-            QString("Created a 128 KiB PS1 memory card:\\n%1\\n\\nThe card manager is ready, but mounting it in-game requires the PS1 emulator core.")
-                .arg(created));
-    } else {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(manager.cardsDirectory()));
+        QString dest = manager.cardsDirectory() + "/" + QFileInfo(source).fileName();
+        const QString base = QFileInfo(source).completeBaseName();
+        for (int n = 2; QFileInfo::exists(dest); ++n)
+            dest = manager.cardsDirectory() + "/" + base + " (" + QString::number(n) + ").mc";
+        if (!QFile::copy(source, dest)) QMessageBox::critical(this, "Import", "Copy failed.");
+        else QMessageBox::information(this, "Imported", dest);
+        return;
     }
+    if (action == actions.at(2)) {
+        const QStringList cards = manager.cards();
+        if (cards.isEmpty()) { QMessageBox::information(this, "Export", "No cards found."); return; }
+        const QString card = QInputDialog::getItem(this, "Export", "Select card:", cards, 0, false, &accepted);
+        if (!accepted) return;
+        const QString target = QFileDialog::getSaveFileName(this, "Export .mc", card, "PS1 cards (*.mc)");
+        if (target.isEmpty()) return;
+        if (!QFile::copy(manager.cardsDirectory() + "/" + card, target))
+            QMessageBox::critical(this, "Export", "Could not export the card (target may already exist).");
+        else QMessageBox::information(this, "Exported", target);
+        return;
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(manager.cardsDirectory()));
 }
 
 void MainWindow::rescanSavedGames()
