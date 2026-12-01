@@ -1,0 +1,10 @@
+/build/
+/cmake-build-*/
+/.vs/
+*.user
+*.suo
+*.dll
+*.so
+*.dylib
+*.srm
+*.mc
