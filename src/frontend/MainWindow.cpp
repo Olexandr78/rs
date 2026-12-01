@@ -20,6 +20,7 @@
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QRegularExpression>
 #include <QPushButton>
 #include <QSettings>
 #include <QSizePolicy>
