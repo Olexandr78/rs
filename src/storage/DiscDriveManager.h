@@ -1,7 +1,9 @@
 #pragma once
-#include <QStorageInfo>
-#include <QVector>
-class DiscDriveManager {
+#include <QStringList>
+
+class DiscDriveManager
+{
 public:
-    QVector<QStorageInfo> opticalDrives() const;
+    // Returns physical optical-drive device paths, whether or not a disc is mounted.
+    QStringList opticalDriveDevices() const;
 };
