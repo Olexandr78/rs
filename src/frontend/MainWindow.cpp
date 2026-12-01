@@ -439,7 +439,7 @@ void MainWindow::importGameToSavedLibrary()
         }
         const QString cueText = QString::fromUtf8(cue.readAll());
         const QRegularExpression fileLine(
-            R"(^\s*FILE\s+"?([^"\r\n]+?)"?\s+(?:BINARY|MOTOROLA|WAVE)\s*$)",
+            R"REGEX(^\s*FILE\s+"?([^"\r\n]+?)"?\s+(?:BINARY|MOTOROLA|WAVE)\s*$)REGEX",
             QRegularExpression::CaseInsensitiveOption | QRegularExpression::MultilineOption);
         auto it = fileLine.globalMatch(cueText);
         while (it.hasNext()) {
