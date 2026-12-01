@@ -52,6 +52,15 @@ QVector<GameEntry> GameScanner::scan(const QStringList &roots) const
             if (!isSupportedImage(path))
                 continue;
 
+            // A BIN referenced by a same-named CUE is a track, not a second game.
+            const QFileInfo candidate(path);
+            if (candidate.suffix().compare("bin", Qt::CaseInsensitive) == 0) {
+                const QString companionCue = candidate.dir().filePath(
+                    candidate.completeBaseName() + ".cue");
+                if (QFileInfo::exists(companionCue))
+                    continue;
+            }
+
             const QString normalized = QDir::cleanPath(
                 QFileInfo(path).absoluteFilePath()).toCaseFolded();
 
