@@ -1,10 +1,18 @@
 #include "MainWindow.h"
 
 #include "../library/GameScanner.h"
+#include "../storage/DiscDriveManager.h"
+#include "../storage/MemoryCardManager.h""
 
 #include <QDir>
+#include <QAction>
+#include <QDesktopServices>
+#include <QMenuBar>
+#include <QStorageInfo>
+#include <QStandardPaths>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFile>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -24,6 +32,12 @@ MainWindow::MainWindow(QWidget *parent)
     m_gameFolders = settings.value("library/folders").toStringList();
 
     buildInterface();
+
+    auto *mediaMenu = menuBar()->addMenu("MEDIA");
+    mediaMenu->addAction("Open disc drive status", this, &MainWindow::showDiscDrives);
+    mediaMenu->addAction("Import game to Saved Games…", this, &MainWindow::importGameToSavedLibrary);
+    mediaMenu->addAction("PS1 Memory Cards (.mc)…", this, &MainWindow::manageMemoryCards);
+
     applyTheme();
     rescanLibrary();
 
@@ -371,4 +385,93 @@ void MainWindow::showSelectedGame()
                  game.extension.toUpper(),
                  QString::number(game.fileSize / (1024.0 * 1024.0), 'f', 2)));
     m_status->setText("IMAGE INDEXED  •  CORE NOT CONNECTED");
+}
+
+
+void MainWindow::importGameToSavedLibrary()
+{
+    const QString source = QFileDialog::getOpenFileName(
+        this, "Import a game image into Saved Games", {},
+        "PlayStation game images (*.cue *.bin *.chd *.iso *.img *.pbp *.m3u *.cso *.mdf *.nrg);;All files (*)");
+    if (source.isEmpty())
+        return;
+
+    const QString destinationDir = QStandardPaths::writableLocation(
+        QStandardPaths::AppDataLocation) + "/Saved Games";
+    if (!QDir().mkpath(destinationDir)) {
+        QMessageBox::critical(this, "Import failed", "Could not create the Saved Games folder.");
+        return;
+    }
+
+    const QFileInfo info(source);
+    QString destination = destinationDir + "/" + info.fileName();
+    if (QFileInfo::exists(destination)) {
+        QMessageBox::warning(this, "Already imported",
+            "A file with this name already exists in Saved Games. The existing copy was not overwritten.");
+        return;
+    }
+    if (!QFile::copy(source, destination)) {
+        QMessageBox::critical(this, "Import failed",
+            "Could not copy the selected file. Check free disk space and file permissions.");
+        return;
+    }
+
+    if (!m_gameFolders.contains(destinationDir)) {
+        m_gameFolders.append(destinationDir);
+        QSettings settings;
+        settings.setValue("library/folders", m_gameFolders);
+    }
+    rescanLibrary();
+    QMessageBox::information(this, "Game imported",
+        "The game image was copied to Saved Games and added to the library. The original file was left untouched.");
+}
+
+void MainWindow::showDiscDrives()
+{
+    DiscDriveManager manager;
+    const auto drives = manager.opticalDrives();
+    QString message;
+    for (const QStorageInfo &drive : drives)
+        message += QString("%1  (%2)\\n").arg(drive.rootPath(), drive.name());
+
+    if (message.isEmpty())
+        message = "No mounted optical-media volume was detected.";
+
+    message += "\\nDirect play from a physical PlayStation disc still requires the PS1 emulator core. "
+               "RetroStation does not yet contain that core, so it will not pretend that a detected drive can already run a game.";
+    QMessageBox::information(this, "Disc drive", message);
+}
+
+void MainWindow::manageMemoryCards()
+{
+    MemoryCardManager manager;
+    const QStringList existing = manager.cards();
+    QString summary = QString("Memory card folder:\\n%1\\n\\n").arg(manager.cardsDirectory());
+    if (existing.isEmpty()) {
+        summary += "No .mc cards found yet.\\n";
+    } else {
+        summary += "Available cards:\\n";
+        for (const QString &card : existing) {
+            const QString path = manager.cardsDirectory() + "/" + card;
+            summary += QString("%1 — %2\\n").arg(
+                card, manager.isValidCard(path) ? "valid 128 KiB card" : "invalid card");
+        }
+    }
+
+    const auto answer = QMessageBox::question(
+        this, "PS1 Memory Cards", summary + "\\nCreate a new blank .mc memory card?",
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (answer == QMessageBox::Yes) {
+        const QString name = QString("Memory Card %1").arg(existing.size() + 1);
+        const QString created = manager.createCard(name);
+        if (created.isEmpty()) {
+            QMessageBox::critical(this, "Memory card", "Could not create the .mc file.");
+            return;
+        }
+        QMessageBox::information(this, "Memory card created",
+            QString("Created a 128 KiB PS1 memory card:\\n%1\\n\\nThe card manager is ready, but mounting it in-game requires the PS1 emulator core.")
+                .arg(created));
+    } else {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(manager.cardsDirectory()));
+    }
 }
