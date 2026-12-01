@@ -503,17 +503,16 @@ void MainWindow::importGameToSavedLibrary()
 void MainWindow::showDiscDrives()
 {
     DiscDriveManager manager;
-    const auto drives = manager.opticalDrives();
+    const QStringList drives = manager.opticalDriveDevices();
     QString message;
-    for (const QStorageInfo &drive : drives)
-        message += QString("%1  (%2)\\n").arg(drive.rootPath(), drive.name());
+    for (const QString &device : drives)
+        message += device + "\n";
 
     if (message.isEmpty())
-        message = "No mounted optical-media volume was detected.";
+        message = "No physical optical drive was detected.";
 
-    message += "\\nDirect play from a physical PlayStation disc still requires the PS1 emulator core. "
-               "RetroStation does not yet contain that core, so it will not pretend that a detected drive can already run a game.";
-    QMessageBox::information(this, "Disc drive", message);
+    message += "\nDrive detection works without a mounted disc. Direct PS1 CD playback still needs the embedded PS1 emulator core, which is not connected yet.";
+    QMessageBox::information(this, "Optical drives", message);
 }
 
 void MainWindow::manageMemoryCards()
