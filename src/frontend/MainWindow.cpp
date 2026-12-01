@@ -41,6 +41,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     applyTheme();
     rescanLibrary();
+    rescanSavedGames();
 
     resize(1180, 720);
     setMinimumSize(850, 540);
@@ -67,7 +68,7 @@ void MainWindow::buildInterface()
     auto *nav = new QHBoxLayout;
     nav->setSpacing(8);
     const QStringList labels = {
-        "PS1 GAMES", "PS2 GAMES", "RECENT", "SETTINGS"
+        "PS1 GAMES", "PS2 GAMES", "SAVED GAMES", "RECENT", "SETTINGS"
     };
 
     for (int i = 0; i < labels.size(); ++i) {
@@ -172,6 +173,25 @@ void MainWindow::buildInterface()
     ps2Layout->addWidget(ps2Info);
     ps2Layout->addStretch();
     m_pages->addWidget(ps2Page);
+
+    // Saved Games page: imported copies are kept separately from removable media.
+    auto *savedPage = new QWidget(m_pages);
+    auto *savedLayout = new QVBoxLayout(savedPage);
+    savedLayout->setContentsMargins(0, 10, 0, 0);
+    auto *savedHeading = new QHBoxLayout;
+    auto *savedTitle = new QLabel("YOUR SAVED GAMES", savedPage);
+    savedTitle->setObjectName("sectionTitle");
+    auto *savedImport = new QPushButton("+ IMPORT GAME", savedPage);
+    savedImport->setObjectName("actionButton");
+    connect(savedImport, &QPushButton::clicked, this, &MainWindow::importGameToSavedLibrary);
+    savedHeading->addWidget(savedTitle);
+    savedHeading->addStretch();
+    savedHeading->addWidget(savedImport);
+    savedLayout->addLayout(savedHeading);
+    m_savedGameList = new QListWidget(savedPage);
+    m_savedGameList->setObjectName("gameList");
+    savedLayout->addWidget(m_savedGameList, 1);
+    m_pages->addWidget(savedPage);
 
     // Recent page
     auto *recentPage = new QWidget(m_pages);
@@ -423,6 +443,7 @@ void MainWindow::importGameToSavedLibrary()
         settings.setValue("library/folders", m_gameFolders);
     }
     rescanLibrary();
+    rescanSavedGames();
     QMessageBox::information(this, "Game imported",
         "The game image was copied to Saved Games and added to the library. The original file was left untouched.");
 }
@@ -475,4 +496,21 @@ void MainWindow::manageMemoryCards()
     } else {
         QDesktopServices::openUrl(QUrl::fromLocalFile(manager.cardsDirectory()));
     }
+}
+
+void MainWindow::rescanSavedGames()
+{
+    const QString folder = QStandardPaths::writableLocation(
+        QStandardPaths::AppDataLocation) + "/Saved Games";
+    GameScanner scanner;
+    m_savedGames = scanner.scan({folder});
+    if (!m_savedGameList)
+        return;
+    m_savedGameList->clear();
+    for (const GameEntry &game : m_savedGames) {
+        m_savedGameList->addItem(QString("%1    [%2]").arg(
+            game.title, game.extension.toUpper()));
+    }
+    if (m_savedGames.isEmpty())
+        m_savedGameList->addItem("No saved games yet — use + IMPORT GAME.");
 }
