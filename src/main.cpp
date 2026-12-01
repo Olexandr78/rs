@@ -1,0 +1,505 @@
+#include <QApplication>
+#include <QAudioFormat>
+#include <QAudioSink>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QImage>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QMainWindow>
+#include <QMessageBox>
+#include <QPainter>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QToolBar>
+#include <QVBoxLayout>
+#include <QWidget>
+#include <QLibrary>
+#include <QSettings>
+#include <QSet>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QMenuBar>
+#include <QStatusBar>
+#include <QAudioDevice>
+#include <QMediaDevices>
+
+#include "libretro.h"
+
+namespace {
+class RetroStationWindow;
+RetroStationWindow *g_window = nullptr;
+QSet<int> g_keys;
+QByteArray g_systemPath;
+QByteArray g_savePath;
+retro_pixel_format g_pixelFormat = RETRO_PIXEL_FORMAT_XRGB8888;
+
+bool RETRO_CALLCONV environmentCallback(unsigned command, void *data);
+void RETRO_CALLCONV videoCallback(const void *data, unsigned width, unsigned height, size_t pitch);
+void RETRO_CALLCONV audioCallback(int16_t left, int16_t right);
+size_t RETRO_CALLCONV audioBatchCallback(const int16_t *data, size_t frames);
+void RETRO_CALLCONV inputPollCallback();
+int16_t RETRO_CALLCONV inputStateCallback(unsigned port, unsigned device, unsigned index, unsigned id);
+}
+
+class VideoSurface final : public QWidget {
+public:
+    explicit VideoSurface(QWidget *parent = nullptr) : QWidget(parent) {
+        setMinimumSize(640, 480);
+        setFocusPolicy(Qt::StrongFocus);
+        setStyleSheet("background:#080a10;");
+    }
+
+    void present(const QImage &frame) {
+        frame_ = frame;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.fillRect(rect(), QColor("#080a10"));
+        if (frame_.isNull()) {
+            painter.setPen(QColor("#aab3c5"));
+            painter.drawText(rect(), Qt::AlignCenter,
+                "RETROSTATION\n\nSelect a Libretro PS1 core, then open a game image.");
+            return;
+        }
+        QSize scaled = frame_.size();
+        scaled.scale(size(), Qt::KeepAspectRatio);
+        QRect target(QPoint((width() - scaled.width()) / 2,
+                            (height() - scaled.height()) / 2), scaled);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        painter.drawImage(target, frame_);
+    }
+
+private:
+    QImage frame_;
+};
+
+class RetroStationWindow final : public QMainWindow {
+public:
+    RetroStationWindow() {
+        g_window = this;
+        setWindowTitle("RetroStation");
+        resize(1120, 760);
+        setStyleSheet("QMainWindow{background:#11151e;color:#e8edf7;}"
+                      "QMenuBar,QMenu,QToolBar{background:#1a2230;color:#e8edf7;}"
+                      "QPushButton{background:#26364c;color:#fff;padding:8px;border:0;border-radius:5px;}"
+                      "QLabel{color:#dce5f4;}");
+        surface_ = new VideoSurface(this);
+        setCentralWidget(surface_);
+        buildMenus();
+        statusBar()->showMessage("No core loaded");
+        loadSettings();
+    }
+
+    ~RetroStationWindow() override {
+        stopGame();
+        unloadCore();
+        g_window = nullptr;
+    }
+
+    void presentFrame(const void *data, unsigned width, unsigned height, size_t pitch) {
+        if (!data || width == 0 || height == 0 || width > 8192 || height > 8192)
+            return;
+        QImage frame;
+        if (g_pixelFormat == RETRO_PIXEL_FORMAT_XRGB8888) {
+            frame = QImage(static_cast<const uchar *>(data), int(width), int(height),
+                           qsizetype(pitch), QImage::Format_RGB32).copy();
+        } else if (g_pixelFormat == RETRO_PIXEL_FORMAT_RGB565) {
+            frame = QImage(static_cast<const uchar *>(data), int(width), int(height),
+                           qsizetype(pitch), QImage::Format_RGB16).copy();
+        } else {
+            return;
+        }
+        surface_->present(frame);
+    }
+
+    void pushAudio(const int16_t *samples, size_t frames) {
+        if (!audioDevice_ || !samples || frames == 0) return;
+        const qint64 bytes = qint64(frames * 2 * sizeof(int16_t));
+        audioDevice_->write(reinterpret_cast<const char *>(samples), bytes);
+    }
+
+    int16_t readInput(unsigned device, unsigned id) const {
+        if (device != RETRO_DEVICE_JOYPAD) return 0;
+        int key = 0;
+        switch (id) {
+        case RETRO_DEVICE_ID_JOYPAD_B: key = Qt::Key_Z; break;
+        case RETRO_DEVICE_ID_JOYPAD_A: key = Qt::Key_X; break;
+        case RETRO_DEVICE_ID_JOYPAD_Y: key = Qt::Key_A; break;
+        case RETRO_DEVICE_ID_JOYPAD_X: key = Qt::Key_S; break;
+        case RETRO_DEVICE_ID_JOYPAD_START: key = Qt::Key_Return; break;
+        case RETRO_DEVICE_ID_JOYPAD_SELECT: key = Qt::Key_Backspace; break;
+        case RETRO_DEVICE_ID_JOYPAD_UP: key = Qt::Key_Up; break;
+        case RETRO_DEVICE_ID_JOYPAD_DOWN: key = Qt::Key_Down; break;
+        case RETRO_DEVICE_ID_JOYPAD_LEFT: key = Qt::Key_Left; break;
+        case RETRO_DEVICE_ID_JOYPAD_RIGHT: key = Qt::Key_Right; break;
+        case RETRO_DEVICE_ID_JOYPAD_L: key = Qt::Key_Q; break;
+        case RETRO_DEVICE_ID_JOYPAD_R: key = Qt::Key_W; break;
+        default: break;
+        }
+        return key && g_keys.contains(key) ? 1 : 0;
+    }
+
+    bool environment(unsigned command, void *data) {
+        switch (command) {
+        case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+            if (!data) return false;
+            *static_cast<const char **>(data) = g_systemPath.constData();
+            return true;
+        case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
+            if (!data) return false;
+            *static_cast<const char **>(data) = g_savePath.constData();
+            return true;
+        case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
+            if (!data) return false;
+            g_pixelFormat = *static_cast<retro_pixel_format *>(data);
+            return g_pixelFormat == RETRO_PIXEL_FORMAT_XRGB8888 ||
+                   g_pixelFormat == RETRO_PIXEL_FORMAT_RGB565;
+        case RETRO_ENVIRONMENT_GET_CAN_DUPE:
+            if (data) *static_cast<bool *>(data) = true;
+            return data != nullptr;
+        case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+private:
+    using SetEnvironment = decltype(&retro_set_environment);
+    using SetVideo = decltype(&retro_set_video_refresh);
+    using SetAudio = decltype(&retro_set_audio_sample);
+    using SetAudioBatch = decltype(&retro_set_audio_sample_batch);
+    using SetInputPoll = decltype(&retro_set_input_poll);
+    using SetInputState = decltype(&retro_set_input_state);
+
+    VideoSurface *surface_ = nullptr;
+    QLibrary core_;
+    QTimer frameTimer_;
+    QAudioSink *audioSink_ = nullptr;
+    QIODevice *audioDevice_ = nullptr;
+    bool coreInitialized_ = false;
+    bool gameLoaded_ = false;
+    QString corePath_;
+    QString gamePath_;
+    QString cardPath_;
+    QString saveRamPath_;
+    retro_system_av_info avInfo_{};
+
+    decltype(&retro_init) coreInit_ = nullptr;
+    decltype(&retro_deinit) coreDeinit_ = nullptr;
+    decltype(&retro_load_game) coreLoadGame_ = nullptr;
+    decltype(&retro_unload_game) coreUnloadGame_ = nullptr;
+    decltype(&retro_run) coreRun_ = nullptr;
+    decltype(&retro_get_system_av_info) coreGetAvInfo_ = nullptr;
+    decltype(&retro_set_controller_port_device) coreSetController_ = nullptr;
+    decltype(&retro_reset) coreReset_ = nullptr;
+
+    void buildMenus() {
+        auto *file = menuBar()->addMenu("&File");
+        file->addAction("Select PS1 core…", this, [this] { selectCore(); });
+        file->addAction("Open game image…", this, [this] { selectGame(); });
+        file->addAction("Select memory card (.mc)…", this, [this] { selectCard(); });
+        file->addAction("Create memory card…", this, [this] { createCard(); });
+        file->addSeparator();
+        file->addAction("Eject game", this, [this] { stopGame(); });
+        file->addSeparator();
+        file->addAction("Quit", this, &QWidget::close);
+
+        auto *system = menuBar()->addMenu("&System");
+        system->addAction("Select BIOS folder…", this, [this] { selectBios(); });
+        system->addAction("Reset game", this, [this] {
+            if (gameLoaded_ && coreReset_) coreReset_();
+        });
+    }
+
+    QString appData() const {
+        const QString path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        QDir().mkpath(path);
+        return path;
+    }
+
+    void loadSettings() {
+        QSettings settings("Olexandr78", "RetroStation");
+        corePath_ = settings.value("corePath").toString();
+        cardPath_ = settings.value("memoryCard").toString();
+        g_systemPath = settings.value("biosPath", appData() + "/system").toString().toUtf8();
+        g_savePath = (appData() + "/saves").toUtf8();
+        QDir().mkpath(QString::fromUtf8(g_systemPath));
+        QDir().mkpath(QString::fromUtf8(g_savePath));
+        if (!corePath_.isEmpty() && QFileInfo::exists(corePath_))
+            loadCore(corePath_);
+    }
+
+    void saveSettings() {
+        QSettings settings("Olexandr78", "RetroStation");
+        settings.setValue("corePath", corePath_);
+        settings.setValue("memoryCard", cardPath_);
+        settings.setValue("biosPath", QString::fromUtf8(g_systemPath));
+    }
+
+    void selectCore() {
+#ifdef Q_OS_WIN
+        const QString filter = "Libretro core (*.dll)";
+#elif defined(Q_OS_MACOS)
+        const QString filter = "Libretro core (*.dylib)";
+#else
+        const QString filter = "Libretro core (*.so)";
+#endif
+        const QString path = QFileDialog::getOpenFileName(this, "Select Libretro PS1 core", {}, filter);
+        if (!path.isEmpty()) loadCore(path);
+    }
+
+    template<typename T>
+    bool resolve(T &target, const char *name) {
+        target = reinterpret_cast<T>(core_.resolve(name));
+        return target != nullptr;
+    }
+
+    void unloadCore() {
+        if (coreInitialized_ && coreDeinit_) coreDeinit_();
+        coreInitialized_ = false;
+        core_.unload();
+        coreInit_ = nullptr;
+        coreDeinit_ = nullptr;
+        coreLoadGame_ = nullptr;
+        coreUnloadGame_ = nullptr;
+        coreRun_ = nullptr;
+        coreGetAvInfo_ = nullptr;
+        coreSetController_ = nullptr;
+        coreReset_ = nullptr;
+    }
+
+    bool loadCore(const QString &path) {
+        stopGame();
+        unloadCore();
+        core_.setFileName(path);
+        if (!core_.load()) {
+            QMessageBox::critical(this, "Core load failed", core_.errorString());
+            return false;
+        }
+        const bool ok =
+            resolve(coreInit_, "retro_init") &&
+            resolve(coreDeinit_, "retro_deinit") &&
+            resolve(coreLoadGame_, "retro_load_game") &&
+            resolve(coreUnloadGame_, "retro_unload_game") &&
+            resolve(coreRun_, "retro_run") &&
+            resolve(coreGetAvInfo_, "retro_get_system_av_info") &&
+            resolve(coreSetController_, "retro_set_controller_port_device") &&
+            resolve(coreReset_, "retro_reset");
+        SetEnvironment setEnvironment = nullptr;
+        SetVideo setVideo = nullptr;
+        SetAudio setAudio = nullptr;
+        SetAudioBatch setAudioBatch = nullptr;
+        SetInputPoll setInputPoll = nullptr;
+        SetInputState setInputState = nullptr;
+        const bool callbacks =
+            resolve(setEnvironment, "retro_set_environment") &&
+            resolve(setVideo, "retro_set_video_refresh") &&
+            resolve(setAudio, "retro_set_audio_sample") &&
+            resolve(setAudioBatch, "retro_set_audio_sample_batch") &&
+            resolve(setInputPoll, "retro_set_input_poll") &&
+            resolve(setInputState, "retro_set_input_state");
+        if (!ok || !callbacks) {
+            QMessageBox::critical(this, "Invalid core",
+                                  "The selected library does not export the required Libretro API.");
+            unloadCore();
+            return false;
+        }
+        setEnvironment(environmentCallback);
+        setVideo(videoCallback);
+        setAudio(audioCallback);
+        setAudioBatch(audioBatchCallback);
+        setInputPoll(inputPollCallback);
+        setInputState(inputStateCallback);
+        coreInit_();
+        coreInitialized_ = true;
+        coreSetController_(0, RETRO_DEVICE_JOYPAD);
+        corePath_ = path;
+        saveSettings();
+        statusBar()->showMessage("Core loaded: " + QFileInfo(path).fileName());
+        return true;
+    }
+
+    void selectBios() {
+        const QString path = QFileDialog::getExistingDirectory(this, "Select BIOS/system directory",
+                                                                QString::fromUtf8(g_systemPath));
+        if (!path.isEmpty()) {
+            g_systemPath = path.toUtf8();
+            saveSettings();
+            statusBar()->showMessage("System directory: " + path);
+        }
+    }
+
+    void selectCard() {
+        const QString path = QFileDialog::getOpenFileName(this, "Select PlayStation memory card",
+                                                          {}, "Memory card (*.mc *.mcr *.srm);;All files (*)");
+        if (!path.isEmpty()) {
+            cardPath_ = path;
+            saveSettings();
+            statusBar()->showMessage("Memory card selected: " + QFileInfo(path).fileName());
+        }
+    }
+
+    void createCard() {
+        const QString path = QFileDialog::getSaveFileName(this, "Create PlayStation memory card",
+                                                          appData() + "/MemoryCard.mc", "Memory card (*.mc)");
+        if (path.isEmpty()) return;
+        QByteArray card(128 * 1024, char(0xff));
+        card[0] = 'M'; card[1] = 'C';
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(card) != card.size()) {
+            QMessageBox::critical(this, "Memory card error", "Could not create the 128 KiB memory card.");
+            return;
+        }
+        file.close();
+        cardPath_ = path;
+        saveSettings();
+        statusBar()->showMessage("Created 128 KiB memory card: " + path);
+    }
+
+    void selectGame() {
+        const QString path = QFileDialog::getOpenFileName(this, "Open PlayStation game image", {},
+            "PlayStation images (*.cue *.bin *.iso *.chd *.pbp *.ccd *.toc *.m3u);;All files (*)");
+        if (path.isEmpty()) return;
+        if (!core_.isLoaded()) {
+            QMessageBox::information(this, "Select core first",
+                                     "Select a compatible Libretro PlayStation core before opening a game.");
+            return;
+        }
+        startGame(path);
+    }
+
+    void prepareCardForGame(const QString &gamePath) {
+        saveRamPath_.clear();
+        if (cardPath_.isEmpty() || !QFileInfo::exists(cardPath_)) return;
+        const QString base = QFileInfo(gamePath).completeBaseName();
+        saveRamPath_ = QString::fromUtf8(g_savePath) + "/" + base + ".srm";
+        QFile::remove(saveRamPath_);
+        QFile::copy(cardPath_, saveRamPath_);
+    }
+
+    void copyCardBack() {
+        if (saveRamPath_.isEmpty() || cardPath_.isEmpty() || !QFileInfo::exists(saveRamPath_)) return;
+        QFile::remove(cardPath_);
+        QFile::copy(saveRamPath_, cardPath_);
+    }
+
+    bool startGame(const QString &path) {
+        stopGame();
+        if (!coreInitialized_ || !coreLoadGame_) return false;
+        prepareCardForGame(path);
+        const QByteArray encodedPath = QFile::encodeName(path);
+        retro_game_info info{};
+        info.path = encodedPath.constData();
+        info.data = nullptr;
+        info.size = 0;
+        info.meta = nullptr;
+        if (!coreLoadGame_(&info)) {
+            copyCardBack();
+            QMessageBox::critical(this, "Game load failed",
+                                  "The selected core could not load this image. Check the image format and BIOS.");
+            return false;
+        }
+        gameLoaded_ = true;
+        gamePath_ = path;
+        coreGetAvInfo_(&avInfo_);
+        if (!(avInfo_.timing.fps > 1.0 && avInfo_.timing.fps < 1000.0))
+            avInfo_.timing.fps = 60.0;
+        startAudio(avInfo_.timing.sample_rate);
+        frameTimer_.setTimerType(Qt::PreciseTimer);
+        frameTimer_.setInterval(qMax(1, int(1000.0 / avInfo_.timing.fps)));
+        connect(&frameTimer_, &QTimer::timeout, this, [this] {
+            if (gameLoaded_ && coreRun_) coreRun_();
+        });
+        frameTimer_.start();
+        surface_->setFocus();
+        statusBar()->showMessage("Running: " + QFileInfo(path).fileName());
+        return true;
+    }
+
+    void startAudio(double sampleRate) {
+        if (audioSink_) {
+            audioSink_->stop();
+            delete audioSink_;
+            audioSink_ = nullptr;
+            audioDevice_ = nullptr;
+        }
+        QAudioFormat format;
+        format.setSampleRate(qBound(8000, int(sampleRate), 192000));
+        format.setChannelCount(2);
+        format.setSampleFormat(QAudioFormat::Int16);
+        const QAudioDevice device = QMediaDevices::defaultAudioOutput();
+        if (device.isNull()) {
+            statusBar()->showMessage("Game running without an available audio output");
+            return;
+        }
+        audioSink_ = new QAudioSink(device, format, this);
+        audioSink_->setBufferSize(format.sampleRate() * 4 / 2);
+        audioDevice_ = audioSink_->start();
+    }
+
+    void stopGame() {
+        frameTimer_.stop();
+        if (gameLoaded_ && coreUnloadGame_) coreUnloadGame_();
+        gameLoaded_ = false;
+        if (audioSink_) {
+            audioSink_->stop();
+            delete audioSink_;
+            audioSink_ = nullptr;
+            audioDevice_ = nullptr;
+        }
+        copyCardBack();
+        gamePath_.clear();
+    }
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override {
+        if (!event->isAutoRepeat()) g_keys.insert(event->key());
+        if (event->key() == Qt::Key_Escape && gameLoaded_) stopGame();
+        QMainWindow::keyPressEvent(event);
+    }
+
+    void keyReleaseEvent(QKeyEvent *event) override {
+        if (!event->isAutoRepeat()) g_keys.remove(event->key());
+        QMainWindow::keyReleaseEvent(event);
+    }
+
+private:
+    Q_DISABLE_COPY(RetroStationWindow)
+};
+
+namespace {
+bool RETRO_CALLCONV environmentCallback(unsigned command, void *data) {
+    return g_window ? g_window->environment(command, data) : false;
+}
+void RETRO_CALLCONV videoCallback(const void *data, unsigned width, unsigned height, size_t pitch) {
+    if (g_window) g_window->presentFrame(data, width, height, pitch);
+}
+void RETRO_CALLCONV audioCallback(int16_t left, int16_t right) {
+    const int16_t samples[2] = {left, right};
+    if (g_window) g_window->pushAudio(samples, 1);
+}
+size_t RETRO_CALLCONV audioBatchCallback(const int16_t *data, size_t frames) {
+    if (g_window) g_window->pushAudio(data, frames);
+    return frames;
+}
+void RETRO_CALLCONV inputPollCallback() {}
+int16_t RETRO_CALLCONV inputStateCallback(unsigned port, unsigned device, unsigned index, unsigned id) {
+    Q_UNUSED(port); Q_UNUSED(index);
+    return g_window ? g_window->readInput(device, id) : 0;
+}
+}
+
+int main(int argc, char *argv[]) {
+    QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("Olexandr78");
+    QCoreApplication::setApplicationName("RetroStation");
+    RetroStationWindow window;
+    window.show();
+    return app.exec();
+}
