@@ -10,6 +10,7 @@
 #include <QMenuBar>
 #include <QStorageInfo>
 #include <QStandardPaths>
+#include <QUrl>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFile>
