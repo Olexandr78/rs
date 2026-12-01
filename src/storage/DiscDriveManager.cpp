@@ -1,5 +1,7 @@
 #include "DiscDriveManager.h"
 
+#include <QDir>
+
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -7,21 +9,29 @@
 #include <windows.h>
 #endif
 
-QVector<QStorageInfo> DiscDriveManager::opticalDrives() const {
-    QVector<QStorageInfo> result;
-    for (const QStorageInfo &volume : QStorageInfo::mountedVolumes()) {
-        if (!volume.isValid() || !volume.isReady()) continue;
-        const QString root = volume.rootPath();
+QStringList DiscDriveManager::opticalDriveDevices() const
+{
+    QStringList result;
 #ifdef Q_OS_WIN
-        const QString driveRoot = root.left(3);
-        if (driveRoot.size() == 3
-            && GetDriveTypeW(reinterpret_cast<LPCWSTR>(driveRoot.utf16())) == DRIVE_CDROM)
-            result.push_back(volume);
-#else
-        if (root.startsWith("/media/") || root.startsWith("/run/media/")
-            || root == "/mnt/cdrom" || root == "/cdrom" || root == "/media/cdrom")
-            result.push_back(volume);
-#endif
+    const DWORD mask = GetLogicalDrives();
+    if (mask == 0)
+        return result;
+
+    for (int i = 0; i < 26; ++i) {
+        if ((mask & (1u << i)) == 0)
+            continue;
+        const QString root = QString("%1:/").arg(QChar('A' + i));
+        const std::wstring nativePath = root.toStdWString();
+        if (GetDriveTypeW(nativePath.c_str()) == DRIVE_CDROM)
+            result.append(root);
     }
+#else
+    // Enumerate device nodes rather than mounted volumes: an empty drive
+    // is still a real optical drive and must be visible in the UI.
+    const QStringList devices = QDir("/dev").entryList(
+        {"sr*"}, QDir::System | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &device : devices)
+        result.append("/dev/" + device);
+#endif
     return result;
 }
