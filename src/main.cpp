@@ -390,6 +390,7 @@ private:
 
     void copyCardBack() {
         if (saveRamPath_.isEmpty() || cardPath_.isEmpty() || !QFileInfo::exists(saveRamPath_)) return;
+        if (QFileInfo(cardPath_).absoluteFilePath() == QFileInfo(saveRamPath_).absoluteFilePath()) return;
         QFile::remove(cardPath_);
         QFile::copy(saveRamPath_, cardPath_);
     }
