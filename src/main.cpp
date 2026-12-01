@@ -92,6 +92,9 @@ public:
         setCentralWidget(surface_);
         buildMenus();
         statusBar()->showMessage("No core loaded");
+        connect(&frameTimer_, &QTimer::timeout, this, [this] {
+            if (gameLoaded_ && coreRun_) coreRun_();
+        });
         loadSettings();
     }
 
@@ -379,8 +382,10 @@ private:
         if (cardPath_.isEmpty() || !QFileInfo::exists(cardPath_)) return;
         const QString base = QFileInfo(gamePath).completeBaseName();
         saveRamPath_ = QString::fromUtf8(g_savePath) + "/" + base + ".srm";
-        QFile::remove(saveRamPath_);
-        QFile::copy(cardPath_, saveRamPath_);
+        if (QFileInfo(cardPath_).absoluteFilePath() != QFileInfo(saveRamPath_).absoluteFilePath()) {
+            QFile::remove(saveRamPath_);
+            QFile::copy(cardPath_, saveRamPath_);
+        }
     }
 
     void copyCardBack() {
@@ -413,9 +418,6 @@ private:
         startAudio(avInfo_.timing.sample_rate);
         frameTimer_.setTimerType(Qt::PreciseTimer);
         frameTimer_.setInterval(qMax(1, int(1000.0 / avInfo_.timing.fps)));
-        connect(&frameTimer_, &QTimer::timeout, this, [this] {
-            if (gameLoaded_ && coreRun_) coreRun_();
-        });
         frameTimer_.start();
         surface_->setFocus();
         statusBar()->showMessage("Running: " + QFileInfo(path).fileName());
