@@ -28,11 +28,14 @@ private:
     void importGameToSavedLibrary();
     void showDiscDrives();
     void manageMemoryCards();
+    void rescanSavedGames();
 
     QStringList m_gameFolders;
     QVector<GameEntry> m_games;
 
     QListWidget *m_gameList = nullptr;
+    QListWidget *m_savedGameList = nullptr;
+    QVector<GameEntry> m_savedGames;
     QLabel *m_gameTitle = nullptr;
     QLabel *m_gamePath = nullptr;
     QLabel *m_status = nullptr;
