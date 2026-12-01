@@ -1,13 +1,16 @@
-# Optical discs, imported games and PS1 memory cards
+# Optical discs, saved games and PS1 memory cards
 
-## Intended flow
-1. Detect mounted optical-media volumes and show their mount paths.
-2. A compatible emulator backend must read the physical disc device directly for true play-from-disc. A mounted data volume is not equivalent to a PlayStation CD-ROM image.
-3. Import a supported game image into the local Saved Games library. The source is never deleted.
-4. Imported games remain available after removable media is ejected.
-5. PS1 memory cards use raw 128 KiB images (.mc): 16 sectors of 8 KiB, stored in the application data directory under memory-cards.
+## Working in the current frontend
 
-## Current implementation boundary
-RetroStation does not yet have a connected PS1 emulator core. Disc-volume detection and the .mc file manager are storage infrastructure, not game execution. Direct disc emulation, in-game card mounting, save/load operations and card formatting require integration with a real PS1 core (DuckStation) before they can be enabled.
+- The Media menu enumerates physical optical-drive devices on Windows and Linux, including empty drives.
+- Importing a CUE sheet copies the CUE and every referenced track into the application's Saved Games folder. Selecting a BIN with a matching CUE imports both. Existing files are never overwritten; partial copies are rolled back on an import error.
+- Other supported single-file formats are copied into Saved Games. The source file is left untouched.
+- Saved Games are scanned separately and also added to the general game library.
+- The Memory Cards menu can create a blank 128 KiB .mc image, validate and import an existing card, export a card, or open the card folder.
+- Card images are stored under the application's writable data directory.
 
-The card manager creates 131072-byte raw card images with the MC signature and validates existing cards by signature and size. Existing .mc cards can be copied into the memory-cards folder.
+## Format and limitations
+
+A PS1 raw memory card image is 128 KiB (131072 bytes). The manager checks the MC header and exact image size. This makes it a correctly sized raw card file, but does not itself emulate the card's PS1 serial protocol or perform game save operations.
+
+Drive enumeration is not CD-ROM emulation. The application currently has no embedded PS1 emulator core, so it cannot yet boot a physical disc, render a game, mount a memory card into a running game, or copy a disc into a playable image. Those features require integrating and testing a real PS1 core with a host video/audio/input interface and a disc source implementation. DuckStation is PS1-only; it is not a PS2 emulator.
