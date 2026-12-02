@@ -23,3 +23,5 @@ libxcursor-dev
 libxi-dev
 libgl1-mesa-dev
 cdrdao
+curl
+python3

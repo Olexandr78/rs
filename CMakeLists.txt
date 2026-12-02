@@ -24,4 +24,10 @@ if(WIN32)
     set_target_properties(retrostation PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 
+add_custom_command(TARGET retrostation POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_SOURCE_DIR}/tools
+            $<TARGET_FILE_DIR:retrostation>/tools
+)
 install(TARGETS retrostation RUNTIME DESTINATION bin)
+install(DIRECTORY tools/ DESTINATION bin/tools)
