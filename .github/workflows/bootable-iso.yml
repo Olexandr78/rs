@@ -46,7 +46,23 @@ jobs:
           install -m 0644 "$VESAMENU" config/bootloaders/isolinux/vesamenu.c32
           cp /usr/lib/syslinux/modules/bios/*.c32 config/bootloaders/isolinux/ || true
       - name: Build ISO
-        run: sudo lb build
+        run: |
+          # Split live-build into stages so the kernel installed from the
+          # chroot package list is present in binary/live before bootloader
+          # generation. --linux-packages none intentionally skips live-build's
+          # own kernel installer, so stage the installed kernel ourselves.
+          sudo lb bootstrap
+          sudo lb chroot
+
+          sudo mkdir -p binary/live
+          sudo cp -v chroot/boot/vmlinuz-* binary/live/
+          sudo cp -v chroot/boot/initrd.img-* binary/live/
+
+          # Fail early with a useful message instead of a later syslinux mv error.
+          sudo test -n "$(find binary/live -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit)"
+          sudo test -n "$(find binary/live -maxdepth 1 -type f -name 'initrd.img-*' -print -quit)"
+
+          sudo lb binary
       - name: Publish ISO artifact
         uses: actions/upload-artifact@v4
         with:
