@@ -207,10 +207,10 @@ public:
                 if(FAILED(hr)) { directJoystick_->Acquire(); directJoystick_->Poll(); }
                 DIJOYSTATE2 js{};
                 if(SUCCEEDED(directJoystick_->GetDeviceState(sizeof(js),&js))) {
-                    analogLeftX_=qBound(-32767,js.lX-32767,32767);
-                    analogLeftY_=qBound(-32767,js.lY-32767,32767);
-                    analogRightX_=qBound(-32767,js.lRx-32767,32767);
-                    analogRightY_=qBound(-32767,js.lRy-32767,32767);
+                    analogLeftX_=qBound(-32767,int(js.lX)-32767,32767);
+                    analogLeftY_=qBound(-32767,int(js.lY)-32767,32767);
+                    analogRightX_=qBound(-32767,int(js.lRx)-32767,32767);
+                    analogRightY_=qBound(-32767,int(js.lRy)-32767,32767);
                     const BYTE map[]={RETRO_DEVICE_ID_JOYPAD_B,RETRO_DEVICE_ID_JOYPAD_A,
                         RETRO_DEVICE_ID_JOYPAD_Y,RETRO_DEVICE_ID_JOYPAD_X,RETRO_DEVICE_ID_JOYPAD_L,
                         RETRO_DEVICE_ID_JOYPAD_R,RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_START,
@@ -1158,7 +1158,7 @@ size_t RETRO_CALLCONV audioBatchCallback(const int16_t *data, size_t frames) {
 }
 void RETRO_CALLCONV inputPollCallback() { if(g_window) g_window->pollGamepad(); }
 int16_t RETRO_CALLCONV inputStateCallback(unsigned port, unsigned device, unsigned index, unsigned id) {
-    Q_UNUSED(port); Q_UNUSED(index);
+    Q_UNUSED(port);
     return g_window ? g_window->readInput(device, index, id) : 0;
 }
 }
