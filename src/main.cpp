@@ -52,12 +52,14 @@
 #include <QHash>
 #include <QSaveFile>
 #include <QProcess>
+#include <QProgressDialog>
 #ifdef Q_OS_WIN
 #ifndef _AMD64_
 #define _AMD64_
 #endif
 #define NOMINMAX
 #include <Windows.h>
+#include <ntddcdrm.h>
 #include <Xinput.h>
 #ifndef DIRECTINPUT_VERSION
 #define DIRECTINPUT_VERSION 0x0800
@@ -984,26 +986,17 @@ private:
             QMessageBox::information(this,"Disc copy","A disc read is already running.");
             return;
         }
+        QString device=selectedDevice;
+#ifndef Q_OS_WIN
         const QString cdrdao=QStandardPaths::findExecutable("cdrdao");
         const QString toc2cue=QStandardPaths::findExecutable("toc2cue");
         if(cdrdao.isEmpty() || toc2cue.isEmpty()) {
-            QString help="RetroStation needs both cdrdao and toc2cue to read a PlayStation CD while preserving all tracks.\\n\\n";
-#ifdef Q_OS_WIN
-            help += "Windows: install a Windows build of cdrdao (including toc2cue) and its ASPI driver, then add both programs to PATH. The drive must be accessible through ASPI.";
-#else
-            help += "Debian/Ubuntu: install the package with: sudo apt install cdrdao\\n"
-                    "Then make sure your user can access the optical drive (usually the cdrom group).";
-#endif
-            QMessageBox::warning(this,"CD reader tools are missing",help);
+            QMessageBox::warning(this,"CD reader tools are missing",
+                "RetroStation needs cdrdao and toc2cue to preserve all PS1 CD tracks.\n\n"
+                "Install them with:\nsudo apt install cdrdao\n\n"
+                "Then make sure your user can access the optical drive (usually the cdrom group).");
             return;
         }
-        QString device=selectedDevice;
-#ifdef Q_OS_WIN
-        bool deviceAccepted=false;
-        device=QInputDialog::getText(this,"CD-ROM device",
-            "Enter the cdrdao ASPI device ID (bus,id,lun) for the selected drive:",
-            QLineEdit::Normal,"0,0,0",&deviceAccepted);
-        if(!deviceAccepted||device.trimmed().isEmpty()) return;
 #endif
         QString defaultName="PlayStation Disc";
         if(!selectedDevice.isEmpty()) {
@@ -1028,6 +1021,109 @@ private:
             return;
         }
         QDir().mkpath(folder);
+#ifdef Q_OS_WIN
+        HANDLE drive=CreateFileW(reinterpret_cast<LPCWSTR>(device.utf16()),GENERIC_READ,
+            FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(drive==INVALID_HANDLE_VALUE) {
+            QMessageBox::critical(this,"Cannot open CD drive",
+                "Windows refused access to "+device+".\nError code: "+QString::number(GetLastError())+
+                "\nClose programs using the disc and check that the drive is ready.");
+            return;
+        }
+        CDROM_TOC toc{};
+        DWORD returned=0;
+        if(!DeviceIoControl(drive,IOCTL_CDROM_READ_TOC,nullptr,0,&toc,sizeof(toc),&returned,nullptr)||
+           toc.LastTrack<toc.FirstTrack||toc.LastTrack-toc.FirstTrack>98) {
+            const DWORD error=GetLastError(); CloseHandle(drive);
+            QMessageBox::critical(this,"Cannot read disc table",
+                "Windows could not read the CD track table.\nError code: "+QString::number(error));
+            return;
+        }
+        auto addressToLba=[](const UCHAR address[4])->qint64 {
+            return qint64(address[1])*60*75+qint64(address[2])*75+address[3]-150;
+        };
+        const int trackCount=int(toc.LastTrack-toc.FirstTrack)+1;
+        const qint64 leadOut=addressToLba(toc.TrackData[trackCount].Address);
+        if(leadOut<=0) {
+            CloseHandle(drive);
+            QMessageBox::critical(this,"Invalid disc table","The CD drive returned an invalid lead-out position.");
+            return;
+        }
+        QString cueText;
+        QProgressDialog progress("Reading raw CD sectors…","Cancel",0,trackCount,this);
+        progress.setWindowTitle("Reading PlayStation CD");
+        progress.setWindowModality(Qt::WindowModal);
+        progress.setMinimumDuration(0);
+        progress.setValue(0);
+        bool readOk=true;
+        QString failure;
+        for(int t=0;t<trackCount&&readOk;++t) {
+            const TRACK_DATA &track=toc.TrackData[t];
+            const qint64 first=addressToLba(track.Address);
+            const qint64 next=(t+1<trackCount)?addressToLba(toc.TrackData[t+1].Address):leadOut;
+            if(first<0||next<=first||next>leadOut) {
+                readOk=false; failure="The drive returned invalid track boundaries."; break;
+            }
+            const bool isData=(track.Control&0x04)!=0;
+            const QString trackName=QString("%1_track%2.bin").arg(base).arg(int(track.TrackNumber),2,10,QChar('0'));
+            const QString trackPath=QDir(folder).filePath(trackName);
+            QFile output(trackPath);
+            if(!output.open(QIODevice::WriteOnly|QIODevice::Truncate)) {
+                readOk=false; failure="Cannot create "+trackPath; break;
+            }
+            cueText += QString("FILE \"%1\" BINARY\n  TRACK %2 %3\n    INDEX 01 00:00:00\n")
+                .arg(trackName)
+                .arg(int(track.TrackNumber),2,10,QChar('0'))
+                .arg(isData?"MODE2/2352":"AUDIO");
+            for(qint64 lba=first;lba<next;) {
+                if(progress.wasCanceled()) { readOk=false; failure="Reading was cancelled."; break; }
+                const ULONG count=ULONG(qMin<qint64>(16,next-lba));
+                RAW_READ_INFO request{};
+                request.DiskOffset.QuadPart=lba*2048;
+                request.SectorCount=count;
+                request.TrackMode=isData?YellowMode2:CDDA;
+                QByteArray raw(int(count)*2352,char(0));
+                DWORD bytes=0;
+                if(!DeviceIoControl(drive,IOCTL_CDROM_RAW_READ,&request,sizeof(request),
+                    raw.data(),DWORD(raw.size()),&bytes,nullptr)||bytes!=DWORD(raw.size())) {
+                    readOk=false;
+                    failure="Raw sector read failed at LBA "+QString::number(lba)+
+                        ". Windows error: "+QString::number(GetLastError());
+                    break;
+                }
+                if(output.write(raw)!=raw.size()) {
+                    readOk=false; failure="Could not write track image "+trackName; break;
+                }
+                lba+=count;
+            }
+            output.close();
+            if(!readOk) QFile::remove(trackPath);
+            progress.setValue(t+1);
+            QCoreApplication::processEvents();
+        }
+        CloseHandle(drive);
+        if(!readOk) {
+            QFile::remove(cuePath);
+            QMessageBox::critical(this,"CD read failed",failure+
+                "\n\nThe drive may not support raw reads, or the disc may be damaged. No incomplete game was added to Saved Games.");
+            return;
+        }
+        QFile cue(cuePath);
+        const QByteArray cueBytes=cueText.toUtf8();
+        if(!cue.open(QIODevice::WriteOnly|QIODevice::Text)||cue.write(cueBytes)!=cueBytes.size()) {
+            QMessageBox::critical(this,"CUE creation failed","The tracks were read, but the CUE descriptor could not be written.");
+            return;
+        }
+        cue.close();
+        scanSavedGames();
+        if(launchAfterDump) {
+            if(startGame(cuePath))
+                statusBar()->showMessage("Physical PlayStation CD read and launched: "+QFileInfo(cuePath).fileName(),8000);
+        } else {
+            statusBar()->showMessage("Physical PlayStation CD copied to Saved Games: "+QFileInfo(cuePath).fileName(),8000);
+        }
+        return;
+#else
         auto *process=new QProcess(this);
         discDumpProcess_=process;
         connect(process,&QProcess::readyReadStandardError,this,[this,process] {
@@ -1076,6 +1172,7 @@ private:
             return;
         }
         statusBar()->showMessage("Reading the complete PlayStation CD (all tracks) into BIN/TOC…",15000);
+#endif
     }
 
     void saveCurrentGameToComputer() {
