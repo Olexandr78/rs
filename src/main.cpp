@@ -916,7 +916,28 @@ private:
                                                           appData() + "/MemoryCard.mc", "Memory card (*.mc)");
         if (path.isEmpty()) return;
         QByteArray card(128 * 1024, char(0xff));
-        card[0] = 'M'; card[1] = 'C';
+        auto setFrameChecksum=[](QByteArray &frame) {
+            unsigned char checksum=0;
+            for(int i=0;i<127;++i) checksum^=static_cast<unsigned char>(frame[i]);
+            frame[127]=char(checksum);
+        };
+        QByteArray header(128,char(0));
+        header[0]='M'; header[1]='C';
+        setFrameChecksum(header);
+        card.replace(0,128,header);
+        card.replace(63*128,128,header);
+        for(int block=1;block<=15;++block) {
+            QByteArray directory(128,char(0));
+            directory[0]=char(0xA0);
+            setFrameChecksum(directory);
+            card.replace(block*128,128,directory);
+        }
+        for(int sector=16;sector<=35;++sector) {
+            QByteArray badSector(128,char(0));
+            badSector[0]=badSector[1]=badSector[2]=badSector[3]=char(0xFF);
+            setFrameChecksum(badSector);
+            card.replace(sector*128,128,badSector);
+        }
         QSaveFile file(path);
         if (!file.open(QIODevice::WriteOnly) || file.write(card) != card.size() || !file.commit()) {
             QMessageBox::critical(this, "Memory card error", "Could not create the 128 KiB memory card.");
@@ -945,6 +966,13 @@ private:
         startGame(launchPath);
     }
 
+    static bool isValidMemoryCard(const QByteArray &data) {
+        if(data.size()!=128*1024||data[0]!='M'||data[1]!='C') return false;
+        unsigned char checksum=0;
+        for(int i=0;i<128;++i) checksum^=static_cast<unsigned char>(data[i]);
+        return checksum==0;
+    }
+
     bool prepareCardForGame(const QString &gamePath) {
         saveRamPath_.clear();
         if(cardPath_.isEmpty()||!QFileInfo::exists(cardPath_)) return true;
@@ -959,8 +987,8 @@ private:
             return false;
         }
         const QByteArray data=source.readAll();
-        if(data.size()!=128*1024) {
-            QMessageBox::warning(this,"Memory card","The selected memory card must be exactly 128 KiB.");
+        if(!isValidMemoryCard(data)) {
+            QMessageBox::warning(this,"Memory card","The selected file is not a valid formatted 128 KiB PlayStation memory card.");
             return false;
         }
         QSaveFile target(saveRamPath_);
@@ -981,8 +1009,8 @@ private:
         QFile source(saveRamPath_);
         if(!source.open(QIODevice::ReadOnly)) return;
         const QByteArray data=source.readAll();
-        if(data.size()!=128*1024) {
-            statusBar()->showMessage("Memory-card save has an unexpected size; original card was preserved.",8000);
+        if(!isValidMemoryCard(data)) {
+            statusBar()->showMessage("Memory-card save is invalid; original card was preserved.",8000);
             saveRamPath_.clear();
             return;
         }
