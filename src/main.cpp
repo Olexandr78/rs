@@ -151,7 +151,7 @@ public:
             {"Фото", "▧", {"Открыть скриншоты", "Сделать снимок экрана"}, {"screenshots", "screenshot"}},
             {"Музыка", "♫", {"Устройство вывода звука"}, {"audio-info"}},
             {"Видео", "▣", {"Полноэкранный режим", "Вернуться в меню"}, {"fullscreen", "home"}},
-            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Запустить игру PS2", "Запустить диск PS2 (E:)", "АвтоНастройка PS2", "Папка игр PS2", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library", "saved", "physical", "launch-ps2", "launch-ps2-disc", "auto-setup", "ps2-folder", "save-state", "load-state", "pause", "copy-game"}},
+            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Запустить игру PS2", "Запустить диск PS2 (E:)", "АвтоНастройка PS2", "АвтоНастройка PS1 (ядро + BIOS)", "Папка игр PS2", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library", "saved", "physical", "launch-ps2", "launch-ps2-disc", "auto-setup", "ps1-auto-setup", "ps2-folder", "save-state", "load-state", "pause", "copy-game"}},
             {"Сеть", "◎", {"Открыть папку RetroStation", "Показать карту папок"}, {"open-root", "settings"}}
         };
         for (int i = 0; i < categories_.size(); ++i) {
@@ -544,6 +544,7 @@ private:
     bool startFullscreen_ = false;
     QProcess *discDumpProcess_ = nullptr;
     QProcess *setupProcess_ = nullptr;
+    QProcess *ps1SetupProcess_ = nullptr;
     QSet<unsigned> gamepadButtons_;
     int16_t analogLeftX_=0, analogLeftY_=0, analogRightX_=0, analogRightY_=0;
 #ifdef Q_OS_WIN
@@ -668,6 +669,7 @@ private:
         else if (action == "launch-ps2") selectPs2Game();
         else if (action == "launch-ps2-disc") launchPs2Disc();
         else if (action == "auto-setup") autoSetupPs2();
+        else if (action == "ps1-auto-setup") autoSetupPs1();
         else if (action == "ps2-folder") openFolder(folderPath("PS2/Games"));
         else if (action == "core") selectCore();
         else if (action == "bios") selectBios();
@@ -837,6 +839,74 @@ private:
             return;
         }
         statusBar()->showMessage("АвтоНастройка: скачивание PCSX2…");
+    }
+
+    void autoSetupPs1() {
+        if (ps1SetupProcess_ && ps1SetupProcess_->state() != QProcess::NotRunning) {
+            QMessageBox::information(this, "АвтоНастройка PS1", "Загрузка ядра и BIOS PS1 уже выполняется.");
+            return;
+        }
+        const QString toolsDir = QDir(QCoreApplication::applicationDirPath()).filePath("tools");
+#ifdef Q_OS_WIN
+        const QString script = QDir(toolsDir).filePath("setup-ps1.ps1");
+        const QString program = "powershell.exe";
+        const QStringList args = {"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+            "-CoreDir", folderPath("Cores"), "-BiosDir", folderPath("BIOS")};
+#else
+        const QString script = QDir(toolsDir).filePath("setup-ps1.sh");
+        const QString program = "bash";
+        const QStringList args = {script, folderPath("Cores"), folderPath("BIOS")};
+#endif
+        if (!QFileInfo::exists(script)) {
+            QMessageBox::critical(this, "АвтоНастройка PS1", "Не найден сценарий загрузки:\n" + script);
+            return;
+        }
+        ps1SetupProcess_ = new QProcess(this);
+        ps1SetupProcess_->setProcessChannelMode(QProcess::MergedChannels);
+        connect(ps1SetupProcess_, &QProcess::readyRead, this, [this] {
+            const QString output = QString::fromLocal8Bit(ps1SetupProcess_->readAll()).trimmed();
+            if (!output.isEmpty()) statusBar()->showMessage("PS1: " + output.left(180), 10000);
+        });
+        connect(ps1SetupProcess_, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int code, QProcess::ExitStatus exitStatus) {
+                const QString log = QString::fromLocal8Bit(ps1SetupProcess_->readAll()).trimmed();
+                ps1SetupProcess_->deleteLater();
+                ps1SetupProcess_ = nullptr;
+#ifdef Q_OS_WIN
+                const QString corePath = folderPath("Cores") + "/mednafen_psx_libretro.dll";
+#elif defined(Q_OS_MACOS)
+                const QString corePath = folderPath("Cores") + "/mednafen_psx_libretro.dylib";
+#else
+                const QString corePath = folderPath("Cores") + "/mednafen_psx_libretro.so";
+#endif
+                const QString biosPath = folderPath("BIOS") + "/SCPH1001.BIN";
+                if (code == 0 && exitStatus == QProcess::NormalExit &&
+                    QFileInfo::exists(corePath) && QFileInfo(biosPath).size() >= 128 * 1024) {
+                    g_systemPath = folderPath("BIOS").toUtf8();
+                    saveSettings();
+                    if (core_.isLoaded()) unloadCore();
+                    if (loadCore(corePath)) {
+                        QMessageBox::information(this, "АвтоНастройка PS1 завершена",
+                            "Ядро Mednafen PSX и BIOS SCPH1001.BIN установлены.\n"
+                            "Ядро загружено в RetroStation.");
+                        statusBar()->showMessage("PS1 core + BIOS установлены", 7000);
+                    } else {
+                        QMessageBox::critical(this, "Ошибка ядра PS1",
+                            "Файлы скачаны, но RetroStation не смог загрузить ядро:\n" + corePath);
+                    }
+                } else {
+                    QMessageBox::critical(this, "Ошибка АвтоНастройки PS1",
+                        "Не удалось скачать или проверить ядро/BIOS.\n\n" + log.left(5000));
+                }
+            });
+        ps1SetupProcess_->start(program, args);
+        if (!ps1SetupProcess_->waitForStarted(5000)) {
+            ps1SetupProcess_->deleteLater();
+            ps1SetupProcess_ = nullptr;
+            QMessageBox::critical(this, "АвтоНастройка PS1", "Не удалось запустить сценарий загрузки.");
+            return;
+        }
+        statusBar()->showMessage("PS1: скачивание ядра и BIOS…");
     }
 
     void toggleFullscreen() { if (isFullScreen()) showNormal(); else showFullScreen(); }
