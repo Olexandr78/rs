@@ -811,10 +811,10 @@ private:
             resolve(coreRun_, "retro_run") &&
             resolve(coreGetAvInfo_, "retro_get_system_av_info") &&
             resolve(coreSetController_, "retro_set_controller_port_device") &&
-            resolve(coreReset_, "retro_reset") &&
-            resolve(coreSerializeSize_, "retro_serialize_size") &&
-            resolve(coreSerialize_, "retro_serialize") &&
-            resolve(coreUnserialize_, "retro_unserialize");
+            resolve(coreReset_, "retro_reset");
+        resolve(coreSerializeSize_, "retro_serialize_size");
+        resolve(coreSerialize_, "retro_serialize");
+        resolve(coreUnserialize_, "retro_unserialize");
         SetEnvironment setEnvironment = nullptr;
         SetVideo setVideo = nullptr;
         SetAudio setAudio = nullptr;
