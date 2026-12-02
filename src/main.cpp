@@ -261,6 +261,28 @@ public:
         surface_->setReturnHandler([this] { showHomeWithoutStopping(); });
         stack_->addWidget(home_); stack_->addWidget(surface_); setCentralWidget(stack_);
         buildMenus(); menuBar()->hide();
+        resizePromptTimer_.setSingleShot(true);
+        resizePromptTimer_.setInterval(650);
+        connect(&resizePromptTimer_, &QTimer::timeout, this, [this] {
+            if (!gameLoaded_ || !stack_ || stack_->currentWidget() != surface_) return;
+            QMessageBox prompt(QMessageBox::Question,
+                "Режим изображения после изменения размера",
+                "Окно изменило размер. Как теперь показывать игру?\n"
+                "Выбор сохранится в настройках RetroStation.",
+                QMessageBox::NoButton, this);
+            auto *fitButton = prompt.addButton("Сохранить пропорции", QMessageBox::AcceptRole);
+            auto *stretchButton = prompt.addButton("Растянуть на всё окно", QMessageBox::ActionRole);
+            auto *nativeButton = prompt.addButton("Реальный размер 1:1", QMessageBox::ActionRole);
+            prompt.addButton("Не менять", QMessageBox::RejectRole);
+            prompt.setDefaultButton(fitButton);
+            prompt.exec();
+            if (prompt.clickedButton() == fitButton) videoScaleMode_ = 1;
+            else if (prompt.clickedButton() == stretchButton) videoScaleMode_ = 2;
+            else if (prompt.clickedButton() == nativeButton) videoScaleMode_ = 0;
+            else return;
+            surface_->setScaleMode(videoScaleMode_);
+            saveSettings();
+        });
         buildLibraryDock(); buildSavedGamesDock();
         findChild<QDockWidget *>("GameLibraryDock")->hide();
         findChild<QDockWidget *>("SavedGamesDock")->hide();
@@ -534,6 +556,7 @@ private:
     QStackedWidget *stack_ = nullptr;
     QLibrary core_;
     QTimer frameTimer_;
+    QTimer resizePromptTimer_;
     QElapsedTimer frameClock_;
     qint64 framePeriodNs_ = 16666667;
     qint64 nextFrameNs_ = 0;
@@ -2026,6 +2049,12 @@ private:
     }
 
 protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QMainWindow::resizeEvent(event);
+        if (gameLoaded_ && stack_ && stack_->currentWidget() == surface_)
+            resizePromptTimer_.start();
+    }
+
     void keyPressEvent(QKeyEvent *event) override {
         if (!event->isAutoRepeat()) g_keys.insert(event->key());
         if (event->key() == Qt::Key_Escape && gameLoaded_) showHomeWithoutStopping();
@@ -2077,6 +2106,14 @@ int16_t RETRO_CALLCONV inputStateCallback(unsigned port, unsigned device, unsign
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
+    app.setStyleSheet(
+        "QMessageBox{background-color:#0b1424;color:#edf4ff;}"
+        "QMessageBox QLabel{color:#edf4ff;background:transparent;}"
+        "QMessageBox QPushButton{color:#f5f8ff;background:#203d61;"
+        "border:1px solid #547ba8;border-radius:5px;padding:7px 16px;min-width:90px;}"
+        "QMessageBox QPushButton:hover{background:#315a86;}"
+        "QMessageBox QPushButton:pressed{background:#142c49;}"
+    );
     QCoreApplication::setApplicationName("RetroStation");
     RetroStationWindow window;
     if(qEnvironmentVariableIsSet("RETROSTATION_LIVE") || window.startFullscreen()) window.showFullScreen();
