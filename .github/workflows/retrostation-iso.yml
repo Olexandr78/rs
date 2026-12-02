@@ -67,6 +67,14 @@ jobs:
           sudo test -n "$(find binary/live -maxdepth 1 -type f -name 'initrd.img-*' -print -quit)"
 
           sudo lb binary
+      - name: Verify generated hybrid ISO
+        run: |
+          ISO="$(find . -maxdepth 1 -type f -name '*.iso' -print -quit)"
+          test -n "$ISO"
+          test -s "$ISO"
+          file "$ISO"
+          xorriso -indev "$ISO" -report_el_torito plain
+          sha256sum "$ISO"
       - name: Publish ISO artifact
         uses: actions/upload-artifact@v4
         with:
