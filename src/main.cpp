@@ -34,15 +34,22 @@
 #include <QEvent>
 #include <QHash>
 #ifdef Q_OS_WIN
+#ifndef _AMD64_
+#if defined(_M_X64)
+#define _AMD64_
+#elif defined(_M_IX86)
+#define _X86_
+#elif defined(_M_ARM64)
+#define _ARM64_
+#endif
+#endif
+#define NOMINMAX
+#include <Windows.h>
 #include <Xinput.h>
 #elif defined(Q_OS_LINUX)
 #include <fcntl.h>
 #include <unistd.h>
 #include <linux/joystick.h>
-#endif
-#ifdef Q_OS_WIN
-#define NOMINMAX
-#include <windows.h>
 #endif
 
 #include "libretro.h"
