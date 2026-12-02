@@ -36,11 +36,19 @@ try {
     $exe = Get-ChildItem -Path $stage -Filter "pcsx2-qt.exe" -File -Recurse | Select-Object -First 1
     if (-not $exe) { throw "В архиве не найден pcsx2-qt.exe." }
     $sourceRoot = $exe.DirectoryName
-    Get-ChildItem -LiteralPath $sourceRoot -Force | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination $InstallDir -Recurse -Force
-    }
+    Write-Output "Распаковываю файлы PCSX2 в $InstallDir"
+    # Copy the contents of the executable directory, not the directory itself.
+    $robocopy = Join-Path $env:WINDIR "System32\\robocopy.exe"
+    & $robocopy $sourceRoot $InstallDir /E /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NC /NS
+    $copyCode = $LASTEXITCODE
+    if ($copyCode -ge 8) { throw "Копирование файлов PCSX2 завершилось с кодом robocopy $copyCode." }
     $installedExe = Join-Path $InstallDir "pcsx2-qt.exe"
-    if (-not (Test-Path $installedExe)) { throw "После копирования не найден $installedExe." }
+    if (-not (Test-Path $installedExe)) {
+        $foundExe = Get-ChildItem -Path $InstallDir -Filter "pcsx2-qt.exe" -File -Recurse | Select-Object -First 1
+        if ($foundExe) { throw "PCSX2 распакован во вложенную папку: $($foundExe.FullName). Ожидался корень $InstallDir." }
+        throw "После распаковки не найден $installedExe."
+    }
+    if ((Get-Item $installedExe).Length -lt 1MB) { throw "Файл pcsx2-qt.exe выглядит повреждённым." }
     $inis = Join-Path $InstallDir "inis"
     $bios = Join-Path $InstallDir "bios"
     $memcards = Join-Path $InstallDir "memcards"
