@@ -753,6 +753,8 @@ private:
         statusBar()->showMessage("Game copied into Saved Games: "+QFileInfo(gamePath_).completeBaseName(),6000);
     }
 
+    bool coreReady() const { return coreInitialized_ && core_.isLoaded(); }
+
     void selectCore() {
 #ifdef Q_OS_WIN
         const QString filter = "Libretro core (*.dll)";

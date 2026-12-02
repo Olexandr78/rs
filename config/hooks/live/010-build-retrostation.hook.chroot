@@ -11,3 +11,4 @@ git clone --depth 1 https://github.com/libretro/beetle-psx-libretro.git /tmp/bee
 make -C /tmp/beetle-psx -j"$(nproc)"
 install -Dm755 /tmp/beetle-psx/mednafen_psx_libretro.so /usr/lib/libretro/mednafen_psx_libretro.so
 install -Dm644 /tmp/beetle-psx/COPYING /usr/share/doc/retrostation/BEETLE-PSX-COPYING
+QT_QPA_PLATFORM=offscreen /usr/local/bin/retrostation --smoke-test
