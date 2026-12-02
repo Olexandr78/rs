@@ -797,11 +797,12 @@ private:
         const QString script = QDir(toolsDir).filePath("setup-pcsx2.ps1");
         const QString program = "powershell.exe";
         QStringList args = {"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
-                            "-InstallDir", QDir(ps2RootPath()).filePath("PCSX2")};
+                            "-InstallDir", QDir(ps2RootPath()).filePath("PCSX2"),
+                            "-GamesDir", folderPath("PS2/Games")};
 #else
         const QString script = QDir(toolsDir).filePath("setup-pcsx2.sh");
         const QString program = "bash";
-        QStringList args = {script, QDir(ps2RootPath()).filePath("PCSX2")};
+        QStringList args = {script, QDir(ps2RootPath()).filePath("PCSX2"), folderPath("PS2/Games")};
 #endif
         if (!QFileInfo::exists(script)) {
             QMessageBox::critical(this, "АвтоНастройка", "Не найден установочный сценарий:\n" + script +
