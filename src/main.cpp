@@ -208,7 +208,7 @@ public:
             {"Фото", "▧", {"Открыть скриншоты", "Сделать снимок экрана"}, {"screenshots", "screenshot"}},
             {"Музыка", "♫", {"Устройство вывода звука"}, {"audio-info"}},
             {"Видео", "▣", {"Полноэкранный режим", "Показать / скрыть HUD (F3)", "Вернуться в меню (не закрывая игру)"}, {"fullscreen", "hud", "home"}},
-            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Вернуться в игру", "Настройка клавиатуры и геймпада", "Запустить игру PS2", "Запустить диск PS2 (E:)", "АвтоНастройка PS2", "АвтоНастройка PS1 (ядро + BIOS)", "Папка игр PS2", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library-dialog", "saved", "physical", "resume", "input-settings", "launch-ps2", "launch-ps2-disc", "auto-setup", "ps1-auto-setup", "ps2-folder", "save-state", "load-state", "pause", "copy-game"}},
+            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Вернуться в игру", "Настройка клавиатуры и геймпада", "Запустить игру PS2", "Запустить диск PS2 (E:)", "АвтоНастройка PS2", "АвтоНастройка PS1 (ядро + BIOS)", "Папка игр PS2", "Быстрое сохранение (F5)", "Быстрая загрузка (F8)", "Сохранить состояние в файл", "Загрузить состояние из файла", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library-dialog", "saved", "physical", "resume", "input-settings", "launch-ps2", "launch-ps2-disc", "auto-setup", "ps1-auto-setup", "ps2-folder", "quick-save", "quick-load", "save-state", "load-state", "pause", "copy-game"}},
             {"Недавние", "◷", {"Открыть недавно запущенную игру", "Библиотека игр"}, {"recent-game", "library-dialog"}},
             {"Сеть", "◎", {"Открыть папку RetroStation", "Показать карту папок"}, {"open-root", "settings"}}
         };
@@ -329,6 +329,16 @@ public:
         hudShortcut->setShortcutContext(Qt::ApplicationShortcut);
         addAction(hudShortcut);
         connect(hudShortcut, &QAction::triggered, this, [this] { surface_->toggleHud(); });
+        auto *quickSaveShortcut = new QAction(this);
+        quickSaveShortcut->setShortcut(QKeySequence(Qt::Key_F5));
+        quickSaveShortcut->setShortcutContext(Qt::ApplicationShortcut);
+        addAction(quickSaveShortcut);
+        connect(quickSaveShortcut, &QAction::triggered, this, [this] { quickSaveState(); });
+        auto *quickLoadShortcut = new QAction(this);
+        quickLoadShortcut->setShortcut(QKeySequence(Qt::Key_F8));
+        quickLoadShortcut->setShortcutContext(Qt::ApplicationShortcut);
+        addAction(quickLoadShortcut);
+        connect(quickLoadShortcut, &QAction::triggered, this, [this] { quickLoadState(); });
         statusBar()->showMessage("No core loaded");
         connect(&frameTimer_, &QTimer::timeout, this, [this] {
             if(!gameLoaded_||!coreRun_||paused_||!frameClock_.isValid()) return;
@@ -684,8 +694,11 @@ private:
         library->addAction("Open library folder", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(libraryRoot_)); });
         library->addAction("Show save files", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromUtf8(g_savePath))); });
         auto *states=menuBar()->addMenu("&Save States");
-        states->addAction("Save state…",this,[this]{saveState();});
-        states->addAction("Load state…",this,[this]{loadState();});
+        states->addAction("Quick save (F5)",this,[this]{quickSaveState();});
+        states->addAction("Quick load (F8)",this,[this]{quickLoadState();});
+        states->addSeparator();
+        states->addAction("Save state as…",this,[this]{saveState();});
+        states->addAction("Load state from file…",this,[this]{loadState();});
         auto *disc = menuBar()->addMenu("&Disc");
         disc->addAction("Eject / insert disc",this,[this]{toggleDiscTray();});
         disc->addAction("Previous disc",this,[this]{changeDisc(-1);});
@@ -786,6 +799,8 @@ private:
         else if (action == "games-folder") addGamesFolder();
         else if (action == "memory-card") selectCard();
         else if (action == "create-card") createCard();
+        else if (action == "quick-save") quickSaveState();
+        else if (action == "quick-load") quickLoadState();
         else if (action == "save-state") saveState();
         else if (action == "load-state") loadState();
         else if (action == "pause") togglePause();
@@ -2081,6 +2096,49 @@ private:
         name.replace(QRegularExpression("[^A-Za-z0-9._-]"),"_");
         if(name.isEmpty()) name="game";
         return QDir(folder).filePath(name+".state");
+    }
+
+    void quickSaveState() {
+        if (!gameLoaded_ || !coreSerializeSize_ || !coreSerialize_) {
+            statusBar()->showMessage("Quick save unavailable: no running game or unsupported core.", 5000);
+            return;
+        }
+        const size_t size = coreSerializeSize_();
+        if (size == 0 || size > 256u * 1024u * 1024u) {
+            QMessageBox::warning(this, "Quick save", "The core returned an invalid save-state size.");
+            return;
+        }
+        QByteArray data(qsizetype(size), char(0));
+        if (!coreSerialize_(data.data(), size)) {
+            QMessageBox::critical(this, "Quick save", "The emulator could not serialize the current game.");
+            return;
+        }
+        const QString path = defaultStatePath();
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+            QMessageBox::critical(this, "Quick save", "Could not safely write the quick-save slot.");
+            return;
+        }
+        statusBar()->showMessage("Quick save written: " + QFileInfo(path).fileName(), 5000);
+    }
+
+    void quickLoadState() {
+        if (!gameLoaded_ || !coreUnserialize_) {
+            statusBar()->showMessage("Quick load unavailable: no running game or unsupported core.", 5000);
+            return;
+        }
+        const QString path = defaultStatePath();
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > 256ll * 1024ll * 1024ll) {
+            QMessageBox::information(this, "Quick load", "No valid quick-save exists for this game yet.");
+            return;
+        }
+        const QByteArray data = file.readAll();
+        if (!coreUnserialize_(data.constData(), size_t(data.size()))) {
+            QMessageBox::critical(this, "Quick load", "The core rejected this quick-save. It may belong to another core version.");
+            return;
+        }
+        statusBar()->showMessage("Quick save loaded: " + QFileInfo(path).fileName(), 5000);
     }
 
     void saveState() {
