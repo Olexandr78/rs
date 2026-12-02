@@ -735,6 +735,7 @@ private:
 
     void unloadCore() {
         if (coreInitialized_ && coreDeinit_) coreDeinit_();
+        g_coreVariables.clear();
         coreInitialized_ = false;
         core_.unload();
         coreApiVersion_ = nullptr;
@@ -882,7 +883,9 @@ private:
     bool prepareCardForGame(const QString &gamePath) {
         saveRamPath_.clear();
         if(cardPath_.isEmpty()||!QFileInfo::exists(cardPath_)) return true;
-        const QString base=QFileInfo(gamePath).completeBaseName();
+        QString base=QFileInfo(gamePath).completeBaseName();
+        base.replace(QRegularExpression("[^A-Za-z0-9._-]"),"_");
+        if(base.isEmpty()) base="game";
         saveRamPath_=QString::fromUtf8(g_savePath)+"/"+base+".srm";
         if(QFileInfo(cardPath_).absoluteFilePath()==QFileInfo(saveRamPath_).absoluteFilePath()) return true;
         QFile source(cardPath_);
@@ -930,7 +933,7 @@ private:
         stopGame();
         if (!coreInitialized_ || !coreLoadGame_) return false;
         if(!prepareCardForGame(path)) return false;
-        const QByteArray encodedPath = QFile::encodeName(path);
+        const QByteArray encodedPath = path.toUtf8();
         retro_game_info info{};
         info.path = encodedPath.constData();
         info.data = nullptr;
