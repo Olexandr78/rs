@@ -362,14 +362,14 @@ private:
             QFile descriptor(source);
             if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) return false;
             const QString body=QString::fromUtf8(descriptor.readAll());
-            const QRegularExpression rx(R"(^\\s*FILE\\s+["]?([^"\\s]+)["]?)",QRegularExpression::MultilineOption);
+            const QRegularExpression rx(R"(^\s*FILE\s+"?([^"\s]+)"?)",QRegularExpression::MultilineOption);
             auto m=rx.globalMatch(body);
             while(m.hasNext()) {
                 const QString dep=QFileInfo(source).dir().filePath(m.next().captured(1));
                 if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
             }
             if(ext=="m3u") {
-                const QRegularExpression listRx(R"(^\\s*([^#\\s][^\\r\\n]*)\\s*$)",QRegularExpression::MultilineOption);
+                const QRegularExpression listRx(R"(^\s*([^#\s][^\r\n]*)\s*$)",QRegularExpression::MultilineOption);
                 auto lm=listRx.globalMatch(body);
                 while(lm.hasNext()) {
                     const QString dep=QFileInfo(source).dir().filePath(lm.next().captured(1).trimmed());
@@ -409,8 +409,8 @@ private:
 #ifdef Q_OS_WIN
         const DWORD mask=GetLogicalDrives();
         for(int i=0;i<26;++i) if(mask&(1u<<i)) {
-            wchar_t root[]=L"A:\\\\"; root[0]=wchar_t(L'A'+i);
-            if(GetDriveTypeW(root)==DRIVE_CDROM) drives<<QStringLiteral("\\\\\\\\.\\\\%1:").arg(QChar('A'+i));
+            wchar_t root[]=L"A:\\"; root[0]=wchar_t(L'A'+i);
+            if(GetDriveTypeW(root)==DRIVE_CDROM) drives<<QStringLiteral("\\\\.\\%1:").arg(QChar('A'+i));
         }
 #else
         QDir dev("/dev");
