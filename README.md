@@ -8,6 +8,10 @@ RetroStation is a Qt 6 desktop frontend for PlayStation 1 Libretro cores.
 - Opens PS1 game images supported by the selected core: CUE, BIN, ISO, CHD, PBP, CCD, TOC and M3U are offered in the file picker.
 - Runs the core in the application window and forwards video frames to the Qt display.
 - Sends stereo 16-bit audio to the system audio output.
+- A dockable game library scans a chosen folder recursively, avoids listing BIN tracks separately when a same-name CUE exists, and launches titles on double-click.
+- Imports CUE/M3U disc sets with referenced track files into the library.
+- Detects optical drives (Windows and Linux) and passes the device path to the selected core; actual physical-disc support depends on that core.
+- Native gamepad input: XInput on Windows and Linux joystick devices (`/dev/input/js0`), alongside keyboard controls.
 - Keyboard mapping:
   - D-pad: arrow keys
   - Cross: Z
@@ -48,7 +52,9 @@ The core's own compatibility and format support determine which games can run. U
 
 - This is a desktop frontend, not a self-contained PlayStation emulator: a compatible Libretro core must be supplied by the user.
 - Physical optical-disc reading/ejection is not implemented yet; use a disc image.
-- Gamepad input, save-state UI, multi-disc management, per-game profiles and the bootable USB/ISO edition are not implemented yet.
+- Save-state UI, automatic multi-disc playlist management, and per-game profiles are not implemented yet.
+- Physical-disc loading is attempted through the selected core's device-path support; not every core/platform supports raw optical devices.
+- The bootable ISO is produced by a separate Debian Live workflow and still requires a compatible external Libretro PS1 core and user-supplied BIOS.
 - The memory-card bridge uses the selected card file as the core's per-game `.srm` save file. Compatibility depends on the core's memory-card implementation.
 - Only the video pixel formats XRGB8888 and RGB565 are accepted.
 

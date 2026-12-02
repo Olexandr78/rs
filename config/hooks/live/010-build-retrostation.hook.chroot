@@ -4,3 +4,4 @@ cd /opt/retrostation
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel "$(nproc)"
 install -Dm755 build/retrostation /usr/local/bin/retrostation
+getent group input >/dev/null 2>&1 && usermod -aG input user || true

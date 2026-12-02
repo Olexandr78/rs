@@ -17,6 +17,10 @@ target_include_directories(retrostation PRIVATE third_party/libretro)
 target_link_libraries(retrostation PRIVATE Qt6::Widgets Qt6::Multimedia)
 
 if(WIN32)
+    target_link_libraries(retrostation PRIVATE Xinput9_1_0)
+endif()
+
+if(WIN32)
     set_target_properties(retrostation PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 
