@@ -19,7 +19,7 @@ jobs:
       - name: Install live-build
         run: |
           sudo apt-get update
-          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools cpio debian-archive-keyring isolinux syslinux-common
+          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools cpio debian-archive-keyring isolinux syslinux-common syslinux-utils
       - name: Configure Debian Live
         run: |
           mkdir -p config/package-lists config/includes.chroot/opt/retrostation config/hooks/live
@@ -41,6 +41,7 @@ jobs:
           VESAMENU="$(dpkg -L syslinux-common | awk '/\/vesamenu\.c32$/ {print; exit}')"
           test -f "$ISOLINUX_BIN"
           test -f "$VESAMENU"
+          command -v isohybrid
           rm -f config/bootloaders/isolinux/isolinux.bin
           rm -f config/bootloaders/isolinux/vesamenu.c32
           install -m 0644 "$ISOLINUX_BIN" config/bootloaders/isolinux/isolinux.bin
