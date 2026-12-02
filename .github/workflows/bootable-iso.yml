@@ -30,14 +30,17 @@ jobs:
           grep -q '^LB_SECURITY=' config/chroot && sed -i 's/^LB_SECURITY=.*/LB_SECURITY="false"/' config/chroot || true
       - name: Prepare BIOS bootloader files
         run: |
-          sudo mkdir -p /root/isolinux
+          mkdir -p config/bootloaders
+          THEME_DIR="$(find /usr/share/live/build -type d -path '*/bootloaders/isolinux' -print -quit)"
+          test -n "$THEME_DIR"
+          cp -a "$THEME_DIR" config/bootloaders/
           ISOLINUX_BIN="$(dpkg -L isolinux | awk '/\/isolinux\.bin$/ {print; exit}')"
           VESAMENU="$(dpkg -L syslinux-common | awk '/\/vesamenu\.c32$/ {print; exit}')"
-          test -n "$ISOLINUX_BIN"
-          test -n "$VESAMENU"
-          sudo cp "$ISOLINUX_BIN" /root/isolinux/isolinux.bin
-          sudo cp "$VESAMENU" /root/isolinux/vesamenu.c32
-          sudo cp /usr/lib/syslinux/modules/bios/*.c32 /root/isolinux/ || true
+          test -f "$ISOLINUX_BIN"
+          test -f "$VESAMENU"
+          cp "$ISOLINUX_BIN" config/bootloaders/isolinux/isolinux.bin
+          cp "$VESAMENU" config/bootloaders/isolinux/vesamenu.c32
+          cp /usr/lib/syslinux/modules/bios/*.c32 config/bootloaders/isolinux/ || true
       - name: Build ISO
         run: sudo lb build
       - name: Publish ISO artifact
