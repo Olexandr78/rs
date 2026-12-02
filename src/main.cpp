@@ -34,6 +34,7 @@
 #include <QEvent>
 #include <QHash>
 #include <QSaveFile>
+#include <QProcess>
 #ifdef Q_OS_WIN
 #ifndef _AMD64_
 #define _AMD64_
@@ -362,6 +363,7 @@ private:
     QListWidget *libraryList_ = nullptr;
     QListWidget *savedList_ = nullptr;
     QString savedGamesRoot_;
+    QProcess *discDumpProcess_ = nullptr;
     QSet<unsigned> gamepadButtons_;
 #ifdef Q_OS_WIN
     LPDIRECTINPUT8 directInput_ = nullptr;
@@ -541,9 +543,79 @@ private:
         }
     }
 
+    bool isPhysicalSource(const QString &path) const {
+#ifdef Q_OS_WIN
+        return path.startsWith("\\\\.\\");
+#else
+        return path.startsWith("/dev/");
+#endif
+    }
+
+    void dumpPhysicalDisc() {
+        if(discDumpProcess_ && discDumpProcess_->state()!=QProcess::NotRunning) {
+            QMessageBox::information(this,"Disc copy","A disc copy is already running.");
+            return;
+        }
+        const QString executable=QStandardPaths::findExecutable("cdrdao");
+        if(executable.isEmpty()) {
+            QMessageBox::warning(this,"CD copy tool missing",
+                "Install cdrdao and make sure it is available in PATH. The Live ISO includes it.");
+            return;
+        }
+        QString device=gamePath_;
+#ifdef Q_OS_WIN
+        bool deviceAccepted=false;
+        device=QInputDialog::getText(this,"CD-ROM device","cdrdao ASPI device ID (bus,id,lun):",
+                                     QLineEdit::Normal,"0,0,0",&deviceAccepted);
+        if(!deviceAccepted||device.trimmed().isEmpty()) return;
+#endif
+        QString tocPath=QFileDialog::getSaveFileName(this,"Copy physical PlayStation disc",
+            QDir(savedGamesRoot_).filePath("PlayStation Disc.toc"),"Disc TOC (*.toc)");
+        if(tocPath.isEmpty()) return;
+        if(!tocPath.endsWith(".toc",Qt::CaseInsensitive)) tocPath+=".toc";
+        const QString folder=QFileInfo(tocPath).absolutePath();
+        const QString binPath=QDir(folder).filePath(QFileInfo(tocPath).completeBaseName()+".bin");
+        QDir().mkpath(folder);
+        auto *process=new QProcess(this);
+        discDumpProcess_=process;
+        connect(process,&QProcess::readyReadStandardError,this,[this,process] {
+            const QString output=QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
+            if(!output.isEmpty()) statusBar()->showMessage(output.left(240),3000);
+        });
+        connect(process,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,
+                [this,process,tocPath,binPath](int code,QProcess::ExitStatus exitStatus) {
+            const QString error=QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
+            const bool ok=exitStatus==QProcess::NormalExit&&code==0&&QFileInfo::exists(tocPath)&&QFileInfo::exists(binPath);
+            if(discDumpProcess_==process) discDumpProcess_=nullptr;
+            process->deleteLater();
+            if(ok) {
+                scanSavedGames();
+                statusBar()->showMessage("Physical disc copied to Saved Games",8000);
+            } else {
+                QMessageBox::critical(this,"Disc copy failed","cdrdao could not create a complete disc image.\n"+error);
+            }
+        });
+        process->start(executable,{"read-cd","--device",device,"--read-raw","--datafile",binPath,tocPath});
+        if(!process->waitForStarted(3000)) {
+            discDumpProcess_=nullptr;
+            QMessageBox::critical(this,"Disc copy failed","Could not start cdrdao: "+process->errorString());
+            process->deleteLater();
+            return;
+        }
+        statusBar()->showMessage("Reading physical disc… this can take several minutes.",10000);
+    }
+
     void saveCurrentGameToComputer() {
-        if(!gameLoaded_||gamePath_.startsWith("/dev/")||gamePath_.startsWith("\\\\.\\")||!QFileInfo::exists(gamePath_)) {
-            QMessageBox::information(this,"Save game to computer","Start a disc-image game first. Physical discs cannot be copied as image files by this command.");
+        if(!gameLoaded_) {
+            QMessageBox::information(this,"Save game to computer","Start a game first.");
+            return;
+        }
+        if(isPhysicalSource(gamePath_)) {
+            dumpPhysicalDisc();
+            return;
+        }
+        if(!QFileInfo::exists(gamePath_)) {
+            QMessageBox::warning(this,"Save game to computer","The original game image is no longer available.");
             return;
         }
         const QString folder=QDir(savedGamesRoot_).filePath(QFileInfo(gamePath_).completeBaseName());
@@ -553,85 +625,6 @@ private:
         }
         scanSavedGames();
         statusBar()->showMessage("Game copied into Saved Games: "+QFileInfo(gamePath_).completeBaseName(),6000);
-    }
-
-    bool importDiscSet(const QString &source,const QString &folder) {
-        QDir().mkpath(folder);
-        QStringList files{source};
-        const QString ext=QFileInfo(source).suffix().toLower();
-        if(ext=="cue"||ext=="m3u") {
-            QFile descriptor(source);
-            if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) return false;
-            const QString body=QString::fromUtf8(descriptor.readAll());
-            if(ext=="cue") {
-                const QRegularExpression rx(R"rx(^\s*FILE\s+(?:"([^"]+)"|(\S+))\s+\S+)rx",
-                                            QRegularExpression::MultilineOption|QRegularExpression::CaseInsensitiveOption);
-                auto m=rx.globalMatch(body);
-                while(m.hasNext()) {
-                    const auto match=m.next();
-                    const QString name=match.captured(1).isEmpty()?match.captured(2):match.captured(1);
-                    const QString dep=QFileInfo(source).dir().filePath(name);
-                    if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
-                }
-            } else {
-                const QRegularExpression rx(R"rx(^\s*([^#\s][^\r\n]*)\s*$)rx",
-                                            QRegularExpression::MultilineOption);
-                auto m=rx.globalMatch(body);
-                while(m.hasNext()) {
-                    const QString name=m.next().captured(1).trimmed();
-                    const QString dep=QFileInfo(source).dir().filePath(name);
-                    if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
-                }
-            }
-        }
-        const QDir sourceDir=QFileInfo(source).dir();
-        for(const QString &src:files) {
-            QString relative=sourceDir.relativeFilePath(src);
-            if(relative=="."||relative.startsWith("../")) relative=QFileInfo(src).fileName();
-            const QString dst=QDir(folder).filePath(relative);
-            if(QFileInfo(src).absoluteFilePath()==QFileInfo(dst).absoluteFilePath()) continue;
-            QDir().mkpath(QFileInfo(dst).absolutePath());
-            QFile::remove(dst);
-            if(!QFile::copy(src,dst)) return false;
-        }
-        return true;
-    }
-    void importGame() {
-        const QString src=QFileDialog::getOpenFileName(this,"Import PlayStation game",{},
-            "PlayStation images (*.cue *.bin *.iso *.chd *.pbp *.ccd *.toc *.m3u)");
-        if(src.isEmpty()) return;
-        const QString folder=QDir(libraryRoot_).filePath(QFileInfo(src).completeBaseName());
-        if(!importDiscSet(src,folder)) {
-            QMessageBox::critical(this,"Import failed","Could not copy the image or one of its referenced tracks.");
-            return;
-        }
-        scanLibrary();
-    }
-
-    void addGamesFolder() {
-        const QString folder=QFileDialog::getExistingDirectory(this,"Choose games folder",libraryRoot_);
-        if(folder.isEmpty()) return;
-        libraryRoot_=folder; saveSettings(); scanLibrary();
-    }
-
-    void openPhysicalDisc() {
-        QStringList drives;
-#ifdef Q_OS_WIN
-        const DWORD mask=GetLogicalDrives();
-        for(int i=0;i<26;++i) if(mask&(1u<<i)) {
-            wchar_t root[]=L"A:\\"; root[0]=wchar_t(L'A'+i);
-            if(GetDriveTypeW(root)==DRIVE_CDROM) drives<<QStringLiteral("\\\\.\\%1:").arg(QChar('A'+i));
-        }
-#else
-        QDir dev("/dev");
-        for(const QString &n:dev.entryList({"sr*","cdrom","dvd"},QDir::System|QDir::Readable)) drives<<"/dev/"+n;
-#endif
-        if(drives.isEmpty()) { QMessageBox::information(this,"Optical drive","No readable optical drive was detected."); return; }
-        bool ok=false;
-        const QString d=QInputDialog::getItem(this,"Open physical disc","Drive:",drives,0,false,&ok);
-        if(!ok||d.isEmpty()) return;
-        if(!core_.isLoaded()) selectCore();
-        if(core_.isLoaded()) startGame(d);
     }
 
     void selectCore() {
