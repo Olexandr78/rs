@@ -59,6 +59,10 @@ jobs:
           sudo lb bootstrap
           sudo lb chroot
 
+          # The hybrid-image finalizer runs in the live-build chroot too.
+          # Installing syslinux-utils only on the runner is not sufficient.
+          sudo test -x chroot/usr/bin/isohybrid
+
           sudo mkdir -p binary/live
           sudo cp -v chroot/boot/vmlinuz-* binary/live/
           sudo cp -v chroot/boot/initrd.img-* binary/live/

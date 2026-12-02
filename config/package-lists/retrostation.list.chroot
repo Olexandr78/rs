@@ -25,3 +25,4 @@ libgl1-mesa-dev
 cdrdao
 curl
 python3
+syslinux-utils
