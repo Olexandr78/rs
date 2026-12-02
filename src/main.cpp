@@ -24,6 +24,18 @@
 #include <QStatusBar>
 #include <QAudioDevice>
 #include <QMediaDevices>
+#include <QDockWidget>
+#include <QListWidget>
+#include <QDirIterator>
+#include <QRegularExpression>
+#include <QInputDialog>
+#include <QDesktopServices>
+#include <QUrl>
+#include <QEvent>
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 #include "libretro.h"
 
@@ -89,13 +101,16 @@ public:
                       "QPushButton{background:#26364c;color:#fff;padding:8px;border:0;border-radius:5px;}"
                       "QLabel{color:#dce5f4;}");
         surface_ = new VideoSurface(this);
+        surface_->installEventFilter(this);
         setCentralWidget(surface_);
         buildMenus();
+        buildLibraryDock();
         statusBar()->showMessage("No core loaded");
         connect(&frameTimer_, &QTimer::timeout, this, [this] {
             if (gameLoaded_ && coreRun_) coreRun_();
         });
         loadSettings();
+        scanLibrary();
     }
 
     ~RetroStationWindow() override {
@@ -191,6 +206,8 @@ private:
     QString gamePath_;
     QString cardPath_;
     QString saveRamPath_;
+    QString libraryRoot_;
+    QListWidget *libraryList_ = nullptr;
     retro_system_av_info avInfo_{};
 
     decltype(&retro_init) coreInit_ = nullptr;
@@ -208,11 +225,18 @@ private:
         file->addAction("Open game image…", this, [this] { selectGame(); });
         file->addAction("Select memory card (.mc)…", this, [this] { selectCard(); });
         file->addAction("Create memory card…", this, [this] { createCard(); });
+        file->addAction("Import game into library…", this, [this] { importGame(); });
+        file->addAction("Add games folder…", this, [this] { addGamesFolder(); });
+        file->addAction("Open physical disc…", this, [this] { openPhysicalDisc(); });
         file->addSeparator();
         file->addAction("Eject game", this, [this] { stopGame(); });
         file->addSeparator();
         file->addAction("Quit", this, &QWidget::close);
 
+        auto *library = menuBar()->addMenu("&Library");
+        library->addAction("Rescan library", this, [this] { scanLibrary(); });
+        library->addAction("Open library folder", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(libraryRoot_)); });
+        library->addAction("Show save files", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromUtf8(g_savePath))); });
         auto *system = menuBar()->addMenu("&System");
         system->addAction("Select BIOS folder…", this, [this] { selectBios(); });
         system->addAction("Reset game", this, [this] {
@@ -232,6 +256,8 @@ private:
         cardPath_ = settings.value("memoryCard").toString();
         g_systemPath = settings.value("biosPath", appData() + "/system").toString().toUtf8();
         g_savePath = (appData() + "/saves").toUtf8();
+        libraryRoot_ = settings.value("libraryPath", appData() + "/Games").toString();
+        QDir().mkpath(libraryRoot_);
         QDir().mkpath(QString::fromUtf8(g_systemPath));
         QDir().mkpath(QString::fromUtf8(g_savePath));
         if (!corePath_.isEmpty() && QFileInfo::exists(corePath_))
@@ -243,6 +269,114 @@ private:
         settings.setValue("corePath", corePath_);
         settings.setValue("memoryCard", cardPath_);
         settings.setValue("biosPath", QString::fromUtf8(g_systemPath));
+        settings.setValue("libraryPath", libraryRoot_);
+    }
+
+    void buildLibraryDock() {
+        auto *dock = new QDockWidget("Game library", this);
+        dock->setObjectName("GameLibraryDock");
+        libraryList_ = new QListWidget(dock);
+        libraryList_->setMinimumWidth(220);
+        dock->setWidget(libraryList_);
+        addDockWidget(Qt::LeftDockWidgetArea, dock);
+        connect(libraryList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+            if (!core_.isLoaded()) selectCore();
+            if (core_.isLoaded()) startGame(item->data(Qt::UserRole).toString());
+        });
+    }
+
+    void scanLibrary() {
+        if (!libraryList_) return;
+        libraryList_->clear();
+        const QStringList exts{"cue","bin","iso","chd","pbp","ccd","toc","m3u"};
+        QStringList files;
+        QDirIterator it(libraryRoot_, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString p=it.next();
+            if (exts.contains(QFileInfo(p).suffix().toLower())) files<<p;
+        }
+        files.sort(Qt::CaseInsensitive);
+        QSet<QString> cue;
+        for (const auto &p:files) if (QFileInfo(p).suffix().compare("cue",Qt::CaseInsensitive)==0)
+            cue.insert(QFileInfo(p).absolutePath()+"/"+QFileInfo(p).completeBaseName().toLower());
+        for (const auto &p:files) {
+            QFileInfo i(p);
+            if (i.suffix().compare("bin",Qt::CaseInsensitive)==0 &&
+                cue.contains(i.absolutePath()+"/"+i.completeBaseName().toLower())) continue;
+            auto *item=new QListWidgetItem(i.completeBaseName(),libraryList_);
+            item->setToolTip(p); item->setData(Qt::UserRole,p);
+        }
+        statusBar()->showMessage(QString("Library: %1 titles").arg(libraryList_->count()),5000);
+    }
+
+    bool importDiscSet(const QString &source,const QString &folder) {
+        QDir().mkpath(folder);
+        QStringList files{source};
+        const auto ext=QFileInfo(source).suffix().toLower();
+        if(ext=="cue"||ext=="m3u") {
+            QFile descriptor(source);
+            if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) return false;
+            const QString body=QString::fromUtf8(descriptor.readAll());
+            const QRegularExpression rx(R"(^\\s*FILE\\s+["]?([^"\\s]+)["]?)",QRegularExpression::MultilineOption);
+            auto m=rx.globalMatch(body);
+            while(m.hasNext()) {
+                const QString dep=QFileInfo(source).dir().filePath(m.next().captured(1));
+                if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
+            }
+            if(ext=="m3u") {
+                const QRegularExpression listRx(R"(^\\s*([^#\\s][^\\r\\n]*)\\s*$)",QRegularExpression::MultilineOption);
+                auto lm=listRx.globalMatch(body);
+                while(lm.hasNext()) {
+                    const QString dep=QFileInfo(source).dir().filePath(lm.next().captured(1).trimmed());
+                    if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
+                }
+            }
+        }
+        for(const auto &src:files) {
+            const QString dst=QDir(folder).filePath(QFileInfo(src).fileName());
+            if(QFileInfo(src).absoluteFilePath()==QFileInfo(dst).absoluteFilePath()) continue;
+            QFile::remove(dst);
+            if(!QFile::copy(src,dst)) return false;
+        }
+        return true;
+    }
+
+    void importGame() {
+        const QString src=QFileDialog::getOpenFileName(this,"Import PlayStation game",{},
+            "PlayStation images (*.cue *.bin *.iso *.chd *.pbp *.ccd *.toc *.m3u)");
+        if(src.isEmpty()) return;
+        const QString folder=QDir(libraryRoot_).filePath(QFileInfo(src).completeBaseName());
+        if(!importDiscSet(src,folder)) {
+            QMessageBox::critical(this,"Import failed","Could not copy the image or one of its referenced tracks.");
+            return;
+        }
+        scanLibrary();
+    }
+
+    void addGamesFolder() {
+        const QString folder=QFileDialog::getExistingDirectory(this,"Choose games folder",libraryRoot_);
+        if(folder.isEmpty()) return;
+        libraryRoot_=folder; saveSettings(); scanLibrary();
+    }
+
+    void openPhysicalDisc() {
+        QStringList drives;
+#ifdef Q_OS_WIN
+        const DWORD mask=GetLogicalDrives();
+        for(int i=0;i<26;++i) if(mask&(1u<<i)) {
+            wchar_t root[]=L"A:\\\\"; root[0]=wchar_t(L'A'+i);
+            if(GetDriveTypeW(root)==DRIVE_CDROM) drives<<QStringLiteral("\\\\\\\\.\\\\%1:").arg(QChar('A'+i));
+        }
+#else
+        QDir dev("/dev");
+        for(const QString &n:dev.entryList({"sr*","cdrom","dvd"},QDir::System|QDir::Readable)) drives<<"/dev/"+n;
+#endif
+        if(drives.isEmpty()) { QMessageBox::information(this,"Optical drive","No readable optical drive was detected."); return; }
+        bool ok=false;
+        const QString d=QInputDialog::getItem(this,"Open physical disc","Drive:",drives,0,false,&ok);
+        if(!ok||d.isEmpty()) return;
+        if(!core_.isLoaded()) selectCore();
+        if(core_.isLoaded()) startGame(d);
     }
 
     void selectCore() {
@@ -465,6 +599,17 @@ protected:
         if (!event->isAutoRepeat()) g_keys.insert(event->key());
         if (event->key() == Qt::Key_Escape && gameLoaded_) stopGame();
         QMainWindow::keyPressEvent(event);
+    }
+
+    bool eventFilter(QObject *watched,QEvent *event) override {
+        if(watched==surface_ && event->type()==QEvent::KeyPress) {
+            auto *k=static_cast<QKeyEvent*>(event); if(!k->isAutoRepeat()) g_keys.insert(k->key());
+            if(k->key()==Qt::Key_Escape&&gameLoaded_) stopGame(); return true;
+        }
+        if(watched==surface_ && event->type()==QEvent::KeyRelease) {
+            auto *k=static_cast<QKeyEvent*>(event); if(!k->isAutoRepeat()) g_keys.remove(k->key()); return true;
+        }
+        return QMainWindow::eventFilter(watched,event);
     }
 
     void keyReleaseEvent(QKeyEvent *event) override {
