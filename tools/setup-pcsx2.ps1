@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $runtime = Join-Path $env:TEMP "RetroStation-vc_redist.x64.exe"
-$runtimePresent = Test-Path (Join-Path $env:WINDIR "System32\\vcruntime140.dll")
+$runtimePresent = Test-Path (Join-Path $env:WINDIR "System32\vcruntime140.dll")
 if (-not $runtimePresent) {
     Write-Output "Скачиваю Microsoft Visual C++ x64 Runtime"
     Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $runtime
