@@ -1,0 +1,35 @@
+name: Build bootable RetroStation ISO
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "third_party/**"
+      - "config/**"
+      - ".github/workflows/bootable-iso.yml"
+jobs:
+  live-iso:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install live-build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools
+      - name: Configure Debian Live
+        run: |
+          mkdir -p config/package-lists config/includes.chroot/opt/retrostation config/hooks/live
+          cp -a src third_party CMakeLists.txt config/includes.chroot/opt/retrostation/
+          cp config/hooks/live/010-build-retrostation.hook.chroot config/hooks/live/
+          chmod +x config/hooks/live/010-build-retrostation.hook.chroot
+          lb config --distribution bookworm --archive-areas "main contrib non-free-firmware" --binary-images iso-hybrid --bootappend-live "boot=live components quiet splash" --debian-installer none --apt-recommends false
+      - name: Build ISO
+        run: sudo lb build
+      - name: Publish ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RetroStation-Live-ISO
+          path: "*.iso"
+          if-no-files-found: error
+          retention-days: 14

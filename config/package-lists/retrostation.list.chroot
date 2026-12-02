@@ -1,0 +1,11 @@
+cmake
+g++
+make
+qt6-base-dev
+qt6-multimedia-dev
+libgl1
+libxkbcommon-x11-0
+libxcb-cursor0
+xserver-xorg
+lightdm
+openbox
