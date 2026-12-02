@@ -1,0 +1,53 @@
+name: Build bundled PS1 core
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-core.yml"
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            artifact: beetle-psx-linux
+          - os: windows-latest
+            artifact: beetle-psx-windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: libretro/beetle-psx-libretro
+          path: beetle-psx
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libasound2-dev libudev-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+      - name: Set up MinGW
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-toolchain make
+      - name: Build Linux core
+        if: runner.os == 'Linux'
+        run: make -C beetle-psx -j2
+      - name: Build Windows core
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: make -C beetle-psx -j2
+      - name: Upload PS1 core
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            beetle-psx/*_libretro.so
+            beetle-psx/*_libretro.dll
+            beetle-psx/COPYING
+          if-no-files-found: error
+          retention-days: 30

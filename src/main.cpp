@@ -353,8 +353,23 @@ private:
         QDir().mkpath(savedGamesRoot_);
         QDir().mkpath(QString::fromUtf8(g_systemPath));
         QDir().mkpath(QString::fromUtf8(g_savePath));
-        if (!corePath_.isEmpty() && QFileInfo::exists(corePath_))
+        if (!corePath_.isEmpty() && QFileInfo::exists(corePath_)) {
             loadCore(corePath_);
+        } else {
+            QStringList candidates;
+#ifdef Q_OS_WIN
+            candidates << QCoreApplication::applicationDirPath()+"/cores/mednafen_psx_libretro.dll";
+#elif defined(Q_OS_MACOS)
+            candidates << QCoreApplication::applicationDirPath()+"/cores/mednafen_psx_libretro.dylib";
+#else
+            candidates << QCoreApplication::applicationDirPath()+"/cores/mednafen_psx_libretro.so"
+                       << "/usr/lib/libretro/mednafen_psx_libretro.so"
+                       << "/usr/lib/retrostation/mednafen_psx_libretro.so";
+#endif
+            for(const QString &candidate:candidates) if(QFileInfo::exists(candidate)) {
+                if(loadCore(candidate)) break;
+            }
+        }
     }
 
     void saveSettings() {
