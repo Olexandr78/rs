@@ -19,6 +19,7 @@
 #include <QSettings>
 #include <QSet>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QMenuBar>
 #include <QStatusBar>
@@ -126,7 +127,12 @@ public:
         buildSavedGamesDock();
         statusBar()->showMessage("No core loaded");
         connect(&frameTimer_, &QTimer::timeout, this, [this] {
-            if (gameLoaded_ && coreRun_) coreRun_();
+            if(!gameLoaded_||!coreRun_||paused_||!frameClock_.isValid()) return;
+            const qint64 now=frameClock_.nsecsElapsed();
+            if(now<nextFrameNs_) return;
+            coreRun_();
+            nextFrameNs_+=framePeriodNs_;
+            if(now-nextFrameNs_>framePeriodNs_*3) nextFrameNs_=now+framePeriodNs_;
         });
         loadSettings();
         scanLibrary();
@@ -353,6 +359,9 @@ private:
     VideoSurface *surface_ = nullptr;
     QLibrary core_;
     QTimer frameTimer_;
+    QElapsedTimer frameClock_;
+    qint64 framePeriodNs_ = 16666667;
+    qint64 nextFrameNs_ = 0;
     QAudioSink *audioSink_ = nullptr;
     QIODevice *audioDevice_ = nullptr;
     bool coreInitialized_ = false;
@@ -957,8 +966,11 @@ private:
         if (!(avInfo_.timing.fps > 1.0 && avInfo_.timing.fps < 1000.0))
             avInfo_.timing.fps = 60.0;
         startAudio(avInfo_.timing.sample_rate);
+        framePeriodNs_=qMax<qint64>(1,qint64(1000000000.0/avInfo_.timing.fps));
+        frameClock_.start();
+        nextFrameNs_=framePeriodNs_;
         frameTimer_.setTimerType(Qt::PreciseTimer);
-        frameTimer_.setInterval(qMax(1, int(1000.0 / avInfo_.timing.fps)));
+        frameTimer_.setInterval(1);
         frameTimer_.start();
         surface_->setFocus();
         statusBar()->showMessage("Running: " + QFileInfo(path).fileName());
@@ -1050,7 +1062,7 @@ private:
     void togglePause() {
         if(!gameLoaded_) return;
         paused_=!paused_;
-        if(paused_) frameTimer_.stop(); else frameTimer_.start();
+        if(paused_) frameTimer_.stop(); else { nextFrameNs_=frameClock_.nsecsElapsed()+framePeriodNs_; frameTimer_.start(); }
         statusBar()->showMessage(paused_?"Emulation paused":"Emulation resumed",3000);
     }
 
