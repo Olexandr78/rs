@@ -957,15 +957,18 @@ private:
             drives<<"/dev/"+entry;
 #endif
         if(drives.isEmpty()) {
-            QMessageBox::information(this,"Optical drive","No readable optical drive was detected.");
+            QMessageBox::information(this,"Optical drive",
+                "No optical drive was detected.\n\nInsert a PlayStation CD and check that the drive appears in Windows Explorer or /dev/sr0 on Linux.");
             return;
         }
         bool accepted=false;
-        const QString device=QInputDialog::getItem(this,"Open physical PlayStation disc",
-                                                    "Optical drive:",drives,0,false,&accepted);
+        const QString device=QInputDialog::getItem(this,"Read PlayStation CD",
+            "Select the physical CD/DVD drive. RetroStation will read the disc into a CUE/BIN image before starting it:",
+            drives,0,false,&accepted);
         if(!accepted||device.isEmpty()) return;
         if(!core_.isLoaded()) selectCore();
-        if(core_.isLoaded()) startGame(device);
+        if(!core_.isLoaded()) return;
+        dumpPhysicalDisc(device,true);
     }
 
     bool isPhysicalSource(const QString &path) const {
@@ -976,66 +979,102 @@ private:
 #endif
     }
 
-    void dumpPhysicalDisc() {
+    void dumpPhysicalDisc(const QString &selectedDevice, bool launchAfterDump) {
         if(discDumpProcess_ && discDumpProcess_->state()!=QProcess::NotRunning) {
-            QMessageBox::information(this,"Disc copy","A disc copy is already running.");
+            QMessageBox::information(this,"Disc copy","A disc read is already running.");
             return;
         }
-        const QString executable=QStandardPaths::findExecutable("cdrdao");
-        if(executable.isEmpty()) {
-            QMessageBox::warning(this,"CD copy tool missing",
-                "Install cdrdao and make sure it is available in PATH. The Live ISO includes it.");
+        const QString cdrdao=QStandardPaths::findExecutable("cdrdao");
+        const QString toc2cue=QStandardPaths::findExecutable("toc2cue");
+        if(cdrdao.isEmpty() || toc2cue.isEmpty()) {
+            QString help="RetroStation needs both cdrdao and toc2cue to read a PlayStation CD while preserving all tracks.\\n\\n";
+#ifdef Q_OS_WIN
+            help += "Windows: install a Windows build of cdrdao (including toc2cue) and its ASPI driver, then add both programs to PATH. The drive must be accessible through ASPI.";
+#else
+            help += "Debian/Ubuntu: install the package with: sudo apt install cdrdao\\n"
+                    "Then make sure your user can access the optical drive (usually the cdrom group).";
+#endif
+            QMessageBox::warning(this,"CD reader tools are missing",help);
             return;
         }
-        QString device=gamePath_;
+        QString device=selectedDevice;
 #ifdef Q_OS_WIN
         bool deviceAccepted=false;
-        device=QInputDialog::getText(this,"CD-ROM device","cdrdao ASPI device ID (bus,id,lun):",
-                                     QLineEdit::Normal,"0,0,0",&deviceAccepted);
+        device=QInputDialog::getText(this,"CD-ROM device",
+            "Enter the cdrdao ASPI device ID (bus,id,lun) for the selected drive:",
+            QLineEdit::Normal,"0,0,0",&deviceAccepted);
         if(!deviceAccepted||device.trimmed().isEmpty()) return;
 #endif
-        QString tocPath=QFileDialog::getSaveFileName(this,"Copy physical PlayStation disc",
-            QDir(savedGamesRoot_).filePath("PlayStation Disc.toc"),"Disc TOC (*.toc)");
+        QString defaultName="PlayStation Disc";
+        if(!selectedDevice.isEmpty()) {
+#ifdef Q_OS_WIN
+            defaultName=QString("PlayStation Disc %1").arg(selectedDevice.mid(4,1));
+#else
+            defaultName=QString("PlayStation Disc %1").arg(QFileInfo(selectedDevice).fileName());
+#endif
+        }
+        const QString tocPath=QFileDialog::getSaveFileName(this,"Read physical PlayStation CD",
+            QDir(savedGamesRoot_).filePath(defaultName+".toc"),"Disc TOC (*.toc)");
         if(tocPath.isEmpty()) return;
-        if(!tocPath.endsWith(".toc",Qt::CaseInsensitive)) tocPath+=".toc";
-        const QString folder=QFileInfo(tocPath).absolutePath();
+        const QString normalizedToc=tocPath.endsWith(".toc",Qt::CaseInsensitive)?tocPath:tocPath+".toc";
+        const QFileInfo tocInfo(normalizedToc);
+        const QString folder=tocInfo.absolutePath();
+        const QString base=tocInfo.completeBaseName();
+        const QString binPath=QDir(folder).filePath(base+".bin");
+        const QString cuePath=QDir(folder).filePath(base+".cue");
         const QString relativeFolder=QDir(savedGamesRoot_).relativeFilePath(folder);
         if(relativeFolder==".."||relativeFolder.startsWith("../")||relativeFolder.startsWith("..\\")) {
             QMessageBox::warning(this,"Saved Games","Choose a destination inside the Saved Games folder.");
             return;
         }
-        const QString binPath=QDir(folder).filePath(QFileInfo(tocPath).completeBaseName()+".bin");
         QDir().mkpath(folder);
-        stopGame();
         auto *process=new QProcess(this);
         discDumpProcess_=process;
         connect(process,&QProcess::readyReadStandardError,this,[this,process] {
             const QString output=QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
-            if(!output.isEmpty()) statusBar()->showMessage(output.left(240),3000);
+            if(!output.isEmpty()) statusBar()->showMessage(output.right(220),5000);
         });
         connect(process,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,
-                [this,process,tocPath,binPath](int code,QProcess::ExitStatus exitStatus) {
-            const QString error=QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
-            const bool ok=exitStatus==QProcess::NormalExit&&code==0&&QFileInfo::exists(tocPath)&&QFileInfo::exists(binPath);
-            if(discDumpProcess_==process) discDumpProcess_=nullptr;
-            process->deleteLater();
-            if(ok) {
+            [this,process,cdrdao,toc2cue,device,normalizedToc,binPath,cuePath,launchAfterDump](int code,QProcess::ExitStatus exitStatus) {
+                const QString error=QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
+                const bool readOk=exitStatus==QProcess::NormalExit&&code==0&&QFileInfo::exists(normalizedToc)&&QFileInfo::exists(binPath)&&QFileInfo(binPath).size()>0;
+                if(discDumpProcess_==process) discDumpProcess_=nullptr;
+                process->deleteLater();
+                if(!readOk) {
+                    QMessageBox::critical(this,"CD read failed",
+                        "cdrdao could not read the disc. Check that it is a PlayStation CD, the drive is not busy, and the current user has permission to access it.\\n\\n"
+                        "Device: "+device+"\\n"+error);
+                    return;
+                }
+                const int convertCode=QProcess::execute(toc2cue,{normalizedToc,cuePath});
+                if(convertCode!=0||!QFileInfo::exists(cuePath)||QFileInfo(cuePath).size()==0) {
+                    QMessageBox::critical(this,"CUE conversion failed",
+                        "The CD was read, but toc2cue could not create a valid CUE descriptor. The original BIN and TOC files were kept in Saved Games.");
+                    scanSavedGames();
+                    return;
+                }
                 scanSavedGames();
-                statusBar()->showMessage("Physical disc copied to Saved Games",8000);
-            } else {
-                QMessageBox::critical(this,"Disc copy failed","cdrdao could not create a complete disc image.\n"+error);
-            }
-        });
+                if(launchAfterDump) {
+                    if(!core_.isLoaded() && !selectCore()) return;
+                    if(startGame(cuePath))
+                        statusBar()->showMessage("Physical PlayStation CD read and launched: "+QFileInfo(cuePath).fileName(),8000);
+                } else {
+                    statusBar()->showMessage("Physical PlayStation CD copied to Saved Games: "+QFileInfo(cuePath).fileName(),8000);
+                }
+            });
         process->setWorkingDirectory(folder);
-        process->start(executable,{"read-cd","--device",device,"--read-raw","--datafile",
-                                   QFileInfo(binPath).fileName(),QFileInfo(tocPath).fileName()});
-        if(!process->waitForStarted(3000)) {
+#ifdef Q_OS_WIN
+        process->start(cdrdao,{"--driver","generic-mmc","read-cd","--device",device,"--read-raw","--datafile",QFileInfo(binPath).fileName(),QFileInfo(normalizedToc).fileName()});
+#else
+        process->start(cdrdao,{"--driver","generic-mmc","read-cd","--device",device,"--read-raw","--datafile",QFileInfo(binPath).fileName(),QFileInfo(normalizedToc).fileName()});
+#endif
+        if(!process->waitForStarted(5000)) {
             discDumpProcess_=nullptr;
-            QMessageBox::critical(this,"Disc copy failed","Could not start cdrdao: "+process->errorString());
+            QMessageBox::critical(this,"CD read failed","Could not start cdrdao: "+process->errorString());
             process->deleteLater();
             return;
         }
-        statusBar()->showMessage("Reading physical disc… this can take several minutes.",10000);
+        statusBar()->showMessage("Reading the complete PlayStation CD (all tracks) into BIN/TOC…",15000);
     }
 
     void saveCurrentGameToComputer() {
@@ -1044,7 +1083,7 @@ private:
             return;
         }
         if(isPhysicalSource(gamePath_)) {
-            dumpPhysicalDisc();
+            dumpPhysicalDisc(gamePath_,false);
             return;
         }
         if(!QFileInfo::exists(gamePath_)) {
