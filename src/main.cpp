@@ -27,8 +27,8 @@
 
 #include "libretro.h"
 
-namespace {
 class RetroStationWindow;
+namespace {
 RetroStationWindow *g_window = nullptr;
 QSet<int> g_keys;
 QByteArray g_systemPath;
