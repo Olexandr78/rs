@@ -586,7 +586,16 @@ private:
     }
 
     bool importDiscSet(const QString &source,const QString &folder) {
-        QDir().mkpath(folder);
+        const QFileInfo targetInfo(folder);
+        QDir parent(targetInfo.absolutePath());
+        if(!parent.mkpath(".")) return false;
+        const QString targetName=targetInfo.fileName();
+        const QString stageName=targetName+".importing";
+        const QString backupName=targetName+".previous";
+        QDir(stageName).removeRecursively();
+        const QString stagePath=parent.filePath(stageName);
+        if(!QDir().mkpath(stagePath)) return false;
+
         QStringList files{source};
         const QString ext=QFileInfo(source).suffix().toLower();
         if(ext=="ccd") {
@@ -598,7 +607,10 @@ private:
         }
         if(ext=="cue"||ext=="toc"||ext=="m3u") {
             QFile descriptor(source);
-            if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) return false;
+            if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) {
+                QDir(stagePath).removeRecursively();
+                return false;
+            }
             const QString body=QString::fromUtf8(descriptor.readAll());
             if(ext=="cue"||ext=="toc") {
                 const QRegularExpression rx(R"rx(^\s*FILE\s+(?:"([^"]+)"|(\S+))\s*(?:\S+.*)?$)rx",
@@ -624,15 +636,28 @@ private:
         for(const QString &src:files) {
             QString relative=sourceDir.relativeFilePath(src);
             if(relative=="."||relative.startsWith("../")) relative=QFileInfo(src).fileName();
-            const QString dst=QDir(folder).filePath(relative);
-            if(QFileInfo(src).absoluteFilePath()==QFileInfo(dst).absoluteFilePath()) continue;
+            const QString dst=QDir(stagePath).filePath(relative);
             QDir().mkpath(QFileInfo(dst).absolutePath());
-            QFile::remove(dst);
-            if(!QFile::copy(src,dst)) return false;
+            if(!QFile::copy(src,dst)) {
+                QDir(stagePath).removeRecursively();
+                return false;
+            }
         }
+
+        if(parent.exists(backupName)) QDir(parent.filePath(backupName)).removeRecursively();
+        const bool hadOriginal=parent.exists(targetName);
+        if(hadOriginal&&!parent.rename(targetName,backupName)) {
+            QDir(stagePath).removeRecursively();
+            return false;
+        }
+        if(!parent.rename(stageName,targetName)) {
+            if(hadOriginal) parent.rename(backupName,targetName);
+            QDir(stagePath).removeRecursively();
+            return false;
+        }
+        if(hadOriginal) QDir(parent.filePath(backupName)).removeRecursively();
         return true;
     }
-
     void importGame() {
         QString source=QFileDialog::getOpenFileName(this,"Import PlayStation game",{},
             "PlayStation images (*.cue *.bin *.iso *.chd *.pbp *.ccd *.toc *.m3u)");
