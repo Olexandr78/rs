@@ -33,6 +33,13 @@
 #include <QUrl>
 #include <QEvent>
 #ifdef Q_OS_WIN
+#include <Xinput.h>
+#elif defined(Q_OS_LINUX)
+#include <fcntl.h>
+#include <unistd.h>
+#include <linux/joystick.h>
+#endif
+#ifdef Q_OS_WIN
 #define NOMINMAX
 #include <windows.h>
 #endif
@@ -114,6 +121,9 @@ public:
     }
 
     ~RetroStationWindow() override {
+#ifdef Q_OS_LINUX
+        if (joystickFd_ >= 0) ::close(joystickFd_);
+#endif
         stopGame();
         unloadCore();
         g_window = nullptr;
@@ -141,6 +151,37 @@ public:
         audioDevice_->write(reinterpret_cast<const char *>(samples), bytes);
     }
 
+    void pollGamepad() {
+#ifdef Q_OS_WIN
+        XINPUT_STATE state{};
+        gamepadButtons_.clear();
+        if (XInputGetState(0,&state)!=ERROR_SUCCESS) return;
+        const WORD b=state.Gamepad.wButtons;
+        const std::pair<WORD,unsigned> map[]={{XINPUT_GAMEPAD_DPAD_UP,RETRO_DEVICE_ID_JOYPAD_UP},{XINPUT_GAMEPAD_DPAD_DOWN,RETRO_DEVICE_ID_JOYPAD_DOWN},{XINPUT_GAMEPAD_DPAD_LEFT,RETRO_DEVICE_ID_JOYPAD_LEFT},{XINPUT_GAMEPAD_DPAD_RIGHT,RETRO_DEVICE_ID_JOYPAD_RIGHT},{XINPUT_GAMEPAD_A,RETRO_DEVICE_ID_JOYPAD_B},{XINPUT_GAMEPAD_B,RETRO_DEVICE_ID_JOYPAD_A},{XINPUT_GAMEPAD_X,RETRO_DEVICE_ID_JOYPAD_Y},{XINPUT_GAMEPAD_Y,RETRO_DEVICE_ID_JOYPAD_X},{XINPUT_GAMEPAD_START,RETRO_DEVICE_ID_JOYPAD_START},{XINPUT_GAMEPAD_BACK,RETRO_DEVICE_ID_JOYPAD_SELECT},{XINPUT_GAMEPAD_LEFT_SHOULDER,RETRO_DEVICE_ID_JOYPAD_L},{XINPUT_GAMEPAD_RIGHT_SHOULDER,RETRO_DEVICE_ID_JOYPAD_R}};
+        for(const auto &m:map) if(b&m.first) gamepadButtons_.insert(m.second);
+        if(state.Gamepad.bLeftTrigger>80) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_L2);
+        if(state.Gamepad.bRightTrigger>80) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_R2);
+        if(state.Gamepad.sThumbLX<-10000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_LEFT);
+        if(state.Gamepad.sThumbLX>10000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_RIGHT);
+        if(state.Gamepad.sThumbLY<-10000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_DOWN);
+        if(state.Gamepad.sThumbLY>10000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_UP);
+#elif defined(Q_OS_LINUX)
+        if(joystickFd_<0) { joystickFd_=::open("/dev/input/js0",O_RDONLY|O_NONBLOCK); if(joystickFd_<0) return; }
+        js_event e{};
+        while(::read(joystickFd_,&e,sizeof(e))==sizeof(e)) {
+            const unsigned type=e.type & ~JS_EVENT_INIT;
+            if(type==JS_EVENT_BUTTON) {
+                const unsigned map[]={RETRO_DEVICE_ID_JOYPAD_B,RETRO_DEVICE_ID_JOYPAD_A,RETRO_DEVICE_ID_JOYPAD_Y,RETRO_DEVICE_ID_JOYPAD_X,RETRO_DEVICE_ID_JOYPAD_L,RETRO_DEVICE_ID_JOYPAD_R,RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_START};
+                if(e.number<sizeof(map)/sizeof(map[0])) { if(e.value) gamepadButtons_.insert(map[e.number]); else gamepadButtons_.remove(map[e.number]); }
+            } else if(type==JS_EVENT_AXIS) {
+                const unsigned negative=(e.number==0)?RETRO_DEVICE_ID_JOYPAD_LEFT:(e.number==1?RETRO_DEVICE_ID_JOYPAD_UP:RETRO_DEVICE_ID_JOYPAD_LEFT);
+                const unsigned positive=(e.number==0)?RETRO_DEVICE_ID_JOYPAD_RIGHT:(e.number==1?RETRO_DEVICE_ID_JOYPAD_DOWN:RETRO_DEVICE_ID_JOYPAD_RIGHT);
+                if(e.number<2) { if(e.value < -16000) gamepadButtons_.insert(negative); else gamepadButtons_.remove(negative); if(e.value>16000) gamepadButtons_.insert(positive); else gamepadButtons_.remove(positive); }
+            }
+        }
+#endif
+    }
+
     int16_t readInput(unsigned device, unsigned id) const {
         if (device != RETRO_DEVICE_JOYPAD) return 0;
         int key = 0;
@@ -159,7 +200,7 @@ public:
         case RETRO_DEVICE_ID_JOYPAD_R: key = Qt::Key_W; break;
         default: break;
         }
-        return key && g_keys.contains(key) ? 1 : 0;
+        return (key && g_keys.contains(key)) || gamepadButtons_.contains(id) ? 1 : 0;
     }
 
     bool environment(unsigned command, void *data) {
@@ -208,6 +249,10 @@ private:
     QString saveRamPath_;
     QString libraryRoot_;
     QListWidget *libraryList_ = nullptr;
+    QSet<unsigned> gamepadButtons_;
+#ifdef Q_OS_LINUX
+    int joystickFd_ = -1;
+#endif
     retro_system_av_info avInfo_{};
 
     decltype(&retro_init) coreInit_ = nullptr;
@@ -636,7 +681,7 @@ size_t RETRO_CALLCONV audioBatchCallback(const int16_t *data, size_t frames) {
     if (g_window) g_window->pushAudio(data, frames);
     return frames;
 }
-void RETRO_CALLCONV inputPollCallback() {}
+void RETRO_CALLCONV inputPollCallback() { if(g_window) g_window->pollGamepad(); }
 int16_t RETRO_CALLCONV inputStateCallback(unsigned port, unsigned device, unsigned index, unsigned id) {
     Q_UNUSED(port); Q_UNUSED(index);
     return g_window ? g_window->readInput(device, id) : 0;
