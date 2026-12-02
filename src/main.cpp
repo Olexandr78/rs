@@ -32,6 +32,7 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QEvent>
+#include <QHash>
 #ifdef Q_OS_WIN
 #include <Xinput.h>
 #elif defined(Q_OS_LINUX)
@@ -50,6 +51,7 @@ class RetroStationWindow;
 namespace {
 RetroStationWindow *g_window = nullptr;
 QSet<int> g_keys;
+QHash<QString,QByteArray> g_coreVariables;
 QByteArray g_systemPath;
 QByteArray g_savePath;
 retro_pixel_format g_pixelFormat = RETRO_PIXEL_FORMAT_XRGB8888;
@@ -112,12 +114,14 @@ public:
         setCentralWidget(surface_);
         buildMenus();
         buildLibraryDock();
+        buildSavedGamesDock();
         statusBar()->showMessage("No core loaded");
         connect(&frameTimer_, &QTimer::timeout, this, [this] {
             if (gameLoaded_ && coreRun_) coreRun_();
         });
         loadSettings();
         scanLibrary();
+        scanSavedGames();
     }
 
     ~RetroStationWindow() override {
@@ -223,6 +227,35 @@ public:
             return data != nullptr;
         case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
             return true;
+        case RETRO_ENVIRONMENT_SET_VARIABLES: {
+            if(!data) return false;
+            const auto *vars=static_cast<const retro_variable *>(data);
+            for(;vars->key&&vars->value;++vars) {
+                const QString key=QString::fromUtf8(vars->key);
+                const QString spec=QString::fromUtf8(vars->value);
+                const int sep=spec.indexOf(';');
+                const QString options=sep>=0?spec.mid(sep+1).trimmed():spec;
+                const QString first=options.section('|',0,0).trimmed();
+                g_coreVariables.insert(key,first.toUtf8());
+            }
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_VARIABLE: {
+            if(!data) return false;
+            auto *variable=static_cast<retro_variable *>(data);
+            if(!variable->key) return false;
+            const auto it=g_coreVariables.constFind(QString::fromUtf8(variable->key));
+            variable->value=it==g_coreVariables.cend()?nullptr:it.value().constData();
+            return variable->value!=nullptr;
+        }
+        case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
+            if(!data) return false;
+            *static_cast<bool *>(data)=false;
+            return true;
+        case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
+            if(!data) return false;
+            *static_cast<unsigned *>(data)=0;
+            return true;
         default:
             return false;
         }
@@ -249,6 +282,8 @@ private:
     QString saveRamPath_;
     QString libraryRoot_;
     QListWidget *libraryList_ = nullptr;
+    QListWidget *savedList_ = nullptr;
+    QString savedGamesRoot_;
     QSet<unsigned> gamepadButtons_;
 #ifdef Q_OS_LINUX
     int joystickFd_ = -1;
@@ -282,6 +317,10 @@ private:
         library->addAction("Rescan library", this, [this] { scanLibrary(); });
         library->addAction("Open library folder", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(libraryRoot_)); });
         library->addAction("Show save files", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromUtf8(g_savePath))); });
+        auto *saved = menuBar()->addMenu("&Saved Games");
+        saved->addAction("Save current game to computer…", this, [this] { saveCurrentGameToComputer(); });
+        saved->addAction("Refresh saved games", this, [this] { scanSavedGames(); });
+        saved->addAction("Open saved games folder", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(savedGamesRoot_)); });
         auto *system = menuBar()->addMenu("&System");
         system->addAction("Select BIOS folder…", this, [this] { selectBios(); });
         system->addAction("Reset game", this, [this] {
@@ -302,7 +341,9 @@ private:
         g_systemPath = settings.value("biosPath", appData() + "/system").toString().toUtf8();
         g_savePath = (appData() + "/saves").toUtf8();
         libraryRoot_ = settings.value("libraryPath", appData() + "/Games").toString();
+        savedGamesRoot_ = appData() + "/Saved Games";
         QDir().mkpath(libraryRoot_);
+        QDir().mkpath(savedGamesRoot_);
         QDir().mkpath(QString::fromUtf8(g_systemPath));
         QDir().mkpath(QString::fromUtf8(g_savePath));
         if (!corePath_.isEmpty() && QFileInfo::exists(corePath_))
@@ -352,6 +393,55 @@ private:
             item->setToolTip(p); item->setData(Qt::UserRole,p);
         }
         statusBar()->showMessage(QString("Library: %1 titles").arg(libraryList_->count()),5000);
+    }
+
+    void buildSavedGamesDock() {
+        auto *dock=new QDockWidget("Saved Games (local copies)",this);
+        dock->setObjectName("SavedGamesDock");
+        savedList_=new QListWidget(dock);
+        savedList_->setMinimumWidth(220);
+        dock->setWidget(savedList_);
+        addDockWidget(Qt::RightDockWidgetArea,dock);
+        connect(savedList_,&QListWidget::itemDoubleClicked,this,[this](QListWidgetItem *item) {
+            if(!core_.isLoaded()) selectCore();
+            if(core_.isLoaded()) startGame(item->data(Qt::UserRole).toString());
+        });
+    }
+
+    void scanSavedGames() {
+        if(!savedList_) return;
+        savedList_->clear();
+        const QStringList exts{"cue","bin","iso","chd","pbp","ccd","toc","m3u"};
+        QStringList files;
+        QDirIterator it(savedGamesRoot_,QDir::Files,QDirIterator::Subdirectories);
+        while(it.hasNext()) {
+            const QString p=it.next();
+            if(exts.contains(QFileInfo(p).suffix().toLower())) files<<p;
+        }
+        files.sort(Qt::CaseInsensitive);
+        QSet<QString> cue;
+        for(const auto &p:files) if(QFileInfo(p).suffix().compare("cue",Qt::CaseInsensitive)==0)
+            cue.insert(QFileInfo(p).absolutePath()+"/"+QFileInfo(p).completeBaseName().toLower());
+        for(const auto &p:files) {
+            QFileInfo i(p);
+            if(i.suffix().compare("bin",Qt::CaseInsensitive)==0&&cue.contains(i.absolutePath()+"/"+i.completeBaseName().toLower())) continue;
+            auto *item=new QListWidgetItem(i.completeBaseName(),savedList_);
+            item->setToolTip(p); item->setData(Qt::UserRole,p);
+        }
+    }
+
+    void saveCurrentGameToComputer() {
+        if(!gameLoaded_||gamePath_.startsWith("/dev/")||gamePath_.startsWith("\\\\\\\\.\\")||!QFileInfo::exists(gamePath_)) {
+            QMessageBox::information(this,"Save game to computer","Start a disc-image game first. Physical discs cannot be copied as image files by this command.");
+            return;
+        }
+        const QString folder=QDir(savedGamesRoot_).filePath(QFileInfo(gamePath_).completeBaseName());
+        if(!importDiscSet(gamePath_,folder)) {
+            QMessageBox::critical(this,"Copy failed","Could not copy the game image and its referenced tracks.");
+            return;
+        }
+        scanSavedGames();
+        statusBar()->showMessage("Game copied into Saved Games: "+QFileInfo(gamePath_).completeBaseName(),6000);
     }
 
     bool importDiscSet(const QString &source,const QString &folder) {
