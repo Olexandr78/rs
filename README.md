@@ -68,3 +68,14 @@ The core's own compatibility and format support determine which games can run. U
 - Only the video pixel formats XRGB8888 and RGB565 are accepted.
 
 These limitations are explicit; the application does not present unavailable functions as working features.
+
+
+## Bootable USB persistence
+
+The Live ISO boots without installing an operating system. To keep memory cards, save states and copied games after shutdown, create a writable USB persistence partition labelled `persistence` and place a file named `persistence.conf` at its root containing:
+
+```
+/ union
+```
+
+Without a persistence partition, the live session is temporary and files stored in the live user's home directory are lost at shutdown. You can also choose a writable mounted drive as the game-library folder.
