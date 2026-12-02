@@ -291,6 +291,8 @@ private:
 #endif
     retro_system_av_info avInfo_{};
 
+    decltype(&retro_api_version) coreApiVersion_ = nullptr;
+    decltype(&retro_get_system_info) coreGetSystemInfo_ = nullptr;
     decltype(&retro_init) coreInit_ = nullptr;
     decltype(&retro_deinit) coreDeinit_ = nullptr;
     decltype(&retro_load_game) coreLoadGame_ = nullptr;
@@ -552,6 +554,8 @@ private:
         if (coreInitialized_ && coreDeinit_) coreDeinit_();
         coreInitialized_ = false;
         core_.unload();
+        coreApiVersion_ = nullptr;
+        coreGetSystemInfo_ = nullptr;
         coreInit_ = nullptr;
         coreDeinit_ = nullptr;
         coreLoadGame_ = nullptr;
@@ -571,6 +575,8 @@ private:
             return false;
         }
         const bool ok =
+            resolve(coreApiVersion_, "retro_api_version") &&
+            resolve(coreGetSystemInfo_, "retro_get_system_info") &&
             resolve(coreInit_, "retro_init") &&
             resolve(coreDeinit_, "retro_deinit") &&
             resolve(coreLoadGame_, "retro_load_game") &&
@@ -598,6 +604,15 @@ private:
             unloadCore();
             return false;
         }
+        const unsigned apiVersion=coreApiVersion_();
+        if(apiVersion!=RETRO_API_VERSION) {
+            QMessageBox::critical(this,"Incompatible core",QString("Libretro API version %1 is not supported (expected %2).")
+                                  .arg(apiVersion).arg(RETRO_API_VERSION));
+            unloadCore();
+            return false;
+        }
+        retro_system_info systemInfo{};
+        coreGetSystemInfo_(&systemInfo);
         setEnvironment(environmentCallback);
         setVideo(videoCallback);
         setAudio(audioCallback);
@@ -609,7 +624,9 @@ private:
         coreSetController_(0, RETRO_DEVICE_JOYPAD);
         corePath_ = path;
         saveSettings();
-        statusBar()->showMessage("Core loaded: " + QFileInfo(path).fileName());
+        const QString coreName=systemInfo.library_name?QString::fromUtf8(systemInfo.library_name):QFileInfo(path).fileName();
+        const QString coreVersion=systemInfo.library_version?QString::fromUtf8(systemInfo.library_version):QString();
+        statusBar()->showMessage("Core loaded: "+coreName+(coreVersion.isEmpty()?QString():" "+coreVersion));
         return true;
     }
 
