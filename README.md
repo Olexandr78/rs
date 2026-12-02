@@ -11,7 +11,7 @@ RetroStation is a Qt 6 desktop frontend for PlayStation 1 Libretro cores.
 - A dockable game library scans a chosen folder recursively, avoids listing BIN tracks separately when a same-name CUE exists, and launches titles on double-click.
 - Imports CUE/M3U disc sets with referenced track files into the library.
 - Detects optical drives (Windows and Linux) and passes the device path to the selected core; actual physical-disc support depends on that core.
-- Native gamepad input: XInput and DirectInput on Windows; Linux joystick devices (`/dev/input/js0`); keyboard controls remain available.
+- Native gamepad input: XInput and DirectInput on Windows; Linux joystick devices (`/dev/input/js0`); digital buttons and both analog sticks are forwarded to the PS1 core, alongside keyboard controls.
 - Uses Libretro's disk-control callbacks for eject/insert and multi-disc next/previous actions when the selected core exposes them.
 - Saves and restores core save states (`.state`) through the Libretro serialization API, with atomic writes and file-size validation.
 - Pause/resume, fullscreen and PNG screenshots.
@@ -60,7 +60,7 @@ The core's own compatibility and format support determine which games can run. U
 
 - This is a desktop frontend, not a self-contained PlayStation emulator: a compatible Libretro core must be supplied by the user.
 - Physical optical-disc reading/ejection is not implemented yet; use a disc image.
-- Per-game profiles, controller remapping UI and analog DualShock axes are not implemented yet.
+- Per-game profiles and controller remapping UI are not implemented yet.
 - Physical-disc ripping uses the external `cdrdao` utility (included in the Live ISO); on Windows, cdrdao and a working ASPI device ID must be available.
 - Physical-disc loading is attempted through the selected core's raw-device support. Beetle PSX supports physical CD-ROM playback; the operating system must grant access to the optical drive. Copying/ripping a physical disc into an image file is not implemented yet.
 - The bootable ISO workflow builds the Debian Live system and Beetle PSX core; the BIOS can use Beetle's OpenBIOS fallback or a user-supplied image.
