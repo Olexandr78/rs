@@ -35,3 +35,25 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release --parallel
+
+      - name: Package Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item build/Release/retrostation.exe package/
+          windeployqt --release --compiler-runtime --dir package package/retrostation.exe
+          Copy-Item README.md package/
+      - name: Package Linux application
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p package
+          cp build/retrostation package/
+          cp README.md package/
+      - name: Upload desktop application
+        uses: actions/upload-artifact@v4
+        with:
+          name: RetroStation-${{ matrix.os }}
+          path: package/
+          if-no-files-found: error
+          retention-days: 30
