@@ -1,4 +1,20 @@
 #include <QApplication>
+#include <QAction>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QStackedWidget>
+#include <QPainterPath>
+#include <QLinearGradient>
+#include <QFrame>
+#include <functional>
+#include <utility>
+#include <cmath>
 #include <QAudioFormat>
 #include <QAudioSink>
 #include <QDir>
@@ -109,22 +125,122 @@ private:
     QImage frame_;
 };
 
+
+class XmbHomeWidget final : public QWidget {
+public:
+    using ActionHandler = std::function<void(const QString &)>;
+    explicit XmbHomeWidget(QWidget *parent = nullptr) : QWidget(parent) {
+        setMinimumSize(900, 600);
+        auto *root = new QVBoxLayout(this);
+        root->setContentsMargins(54, 34, 54, 28);
+        root->setSpacing(18);
+        auto *heading = new QHBoxLayout;
+        auto *brand = new QLabel("RetroStation", this);
+        brand->setStyleSheet("color:white;font-size:30px;font-weight:300;letter-spacing:2px;background:transparent;");
+        auto *edition = new QLabel("PLAYSTATION 1  •  XMB HOME", this);
+        edition->setStyleSheet("color:#c9e6ff;font-size:11px;letter-spacing:2px;background:transparent;");
+        heading->addWidget(brand); heading->addStretch(); heading->addWidget(edition, 0, Qt::AlignVCenter);
+        root->addLayout(heading);
+        auto *categoryRow = new QHBoxLayout;
+        categoryRow->setSpacing(10);
+        categories_ = {
+            {"Пользователь", "♙", {"Открыть папку RetroStation", "Показать карту папок", "О программе"}, {"open-root", "settings", "about"}},
+            {"Настройки", "⚙", {"Все настройки и пути", "Выбрать ядро PS1", "Выбрать папку BIOS", "Папка игр", "Карта памяти (.mc)", "Создать карту памяти", "Полноэкранный режим"}, {"settings", "core", "bios", "games-folder", "memory-card", "create-card", "fullscreen"}},
+            {"Фото", "▧", {"Открыть скриншоты", "Сделать снимок экрана"}, {"screenshots", "screenshot"}},
+            {"Музыка", "♫", {"Устройство вывода звука"}, {"audio-info"}},
+            {"Видео", "▣", {"Полноэкранный режим", "Вернуться в меню"}, {"fullscreen", "home"}},
+            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library", "saved", "physical", "save-state", "load-state", "pause", "copy-game"}},
+            {"Сеть", "◎", {"Открыть папку RetroStation", "Показать карту папок"}, {"open-root", "settings"}}
+        };
+        for (int i = 0; i < categories_.size(); ++i) {
+            auto *button = new QPushButton(categories_[i].icon + "\n" + categories_[i].title, this);
+            button->setMinimumHeight(70); button->setCheckable(true); button->setCursor(Qt::PointingHandCursor);
+            button->setStyleSheet("QPushButton{color:#eaf6ff;background:rgba(8,35,76,115);border:1px solid rgba(190,225,255,55);border-radius:8px;padding:8px 14px;font-size:13px;}QPushButton:checked{background:rgba(115,185,245,100);border:1px solid rgba(225,245,255,210);color:white;font-weight:bold;}QPushButton:hover{background:rgba(115,185,245,75);}");
+            categoryButtons_.append(button); categoryRow->addWidget(button, 1);
+            connect(button, &QPushButton::clicked, this, [this, i] { selectCategory(i); });
+        }
+        root->addLayout(categoryRow);
+        auto *separator = new QFrame(this);
+        separator->setFrameShape(QFrame::HLine);
+        separator->setStyleSheet("color:rgba(210,235,255,70);background:rgba(210,235,255,70);max-height:1px;");
+        root->addWidget(separator);
+        auto *content = new QHBoxLayout; content->setSpacing(34);
+        list_ = new QListWidget(this); list_->setMinimumWidth(430); list_->setMaximumWidth(620);
+        list_->setStyleSheet("QListWidget{background:rgba(4,22,52,100);border:0;color:#f2f8ff;font-size:19px;outline:0;padding:12px;}QListWidget::item{padding:13px 18px;border-bottom:1px solid rgba(200,230,255,28);}QListWidget::item:selected{background:rgba(145,205,255,90);border-left:4px solid #eaf7ff;color:white;}QListWidget::item:hover{background:rgba(145,205,255,45);}");
+        content->addWidget(list_, 3);
+        auto *side = new QVBoxLayout; side->addStretch();
+        auto *hintTitle = new QLabel("XROSS MEDIA BAR", this);
+        hintTitle->setStyleSheet("color:#eaf6ff;font-size:21px;letter-spacing:3px;background:transparent;");
+        side->addWidget(hintTitle);
+        description_ = new QLabel("Выберите раздел сверху, затем пункт меню.\n\nEnter / двойное нажатие — открыть.\nF11 — полноэкранный режим.", this);
+        description_->setWordWrap(true);
+        description_->setStyleSheet("color:#d3e8ff;font-size:14px;background:transparent;");
+        side->addWidget(description_); side->addStretch(); content->addLayout(side, 2);
+        root->addLayout(content, 1);
+        auto *footer = new QLabel("RETROSTATION  •  PS1 EMULATION FRONTEND          ↑ ↓ ВЫБОР     ENTER ОТКРЫТЬ     F11 FULLSCREEN", this);
+        footer->setStyleSheet("color:rgba(225,241,255,190);font-size:10px;letter-spacing:1px;background:transparent;");
+        root->addWidget(footer);
+        connect(list_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) { activate(item); });
+        selectCategory(5);
+    }
+    void setActionHandler(ActionHandler handler) { handler_ = std::move(handler); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        QLinearGradient gradient(0, 0, width(), height());
+        gradient.setColorAt(0.0, QColor("#173e70")); gradient.setColorAt(0.48, QColor("#0d2b57")); gradient.setColorAt(1.0, QColor("#07172f"));
+        painter.fillRect(rect(), gradient); painter.setRenderHint(QPainter::Antialiasing, true);
+        for (int layer = 0; layer < 3; ++layer) {
+            QPainterPath wave; const qreal base = height() * (0.70 + layer * 0.055); wave.moveTo(0, base);
+            for (int x = 0; x <= width(); x += 12) {
+                const qreal y = base + std::sin((x * 0.006) + layer * 0.8) * (34 + layer * 9) + std::sin((x * 0.0025) + layer) * 20;
+                wave.lineTo(x, y);
+            }
+            wave.lineTo(width(), height()); wave.lineTo(0, height()); wave.closeSubpath();
+            painter.fillPath(wave, QColor(150, 210, 255, 18 - layer * 4));
+        }
+        painter.setPen(QPen(QColor(210, 235, 255, 24), 1));
+        for (int i = 0; i < 32; ++i) painter.drawPoint((i * 137) % qMax(1, width()), (i * 83) % qMax(1, height()));
+    }
+private:
+    struct Category { QString title; QString icon; QStringList labels; QStringList actions; };
+    QList<Category> categories_; QList<QPushButton *> categoryButtons_; QListWidget *list_ = nullptr; QLabel *description_ = nullptr; ActionHandler handler_;
+    void selectCategory(int index) {
+        if (index < 0 || index >= categories_.size()) return;
+        for (int i = 0; i < categoryButtons_.size(); ++i) categoryButtons_[i]->setChecked(i == index);
+        list_->clear(); const auto &category = categories_[index];
+        for (int i = 0; i < category.labels.size(); ++i) {
+            auto *item = new QListWidgetItem("›   " + category.labels[i], list_);
+            item->setData(Qt::UserRole, category.actions.value(i));
+        }
+        if (list_->count()) list_->setCurrentRow(0);
+        description_->setText(category.title.toUpper() + "\n\nВыберите пункт. Меню и папки RetroStation находятся в домашней папке пользователя.");
+    }
+    void activate(QListWidgetItem *item) { if (item && handler_) handler_(item->data(Qt::UserRole).toString()); }
+};
+
 class RetroStationWindow final : public QMainWindow {
 public:
     RetroStationWindow() {
         g_window = this;
         setWindowTitle("RetroStation");
         resize(1120, 760);
-        setStyleSheet("QMainWindow{background:#11151e;color:#e8edf7;}"
-                      "QMenuBar,QMenu,QToolBar{background:#1a2230;color:#e8edf7;}"
-                      "QPushButton{background:#26364c;color:#fff;padding:8px;border:0;border-radius:5px;}"
-                      "QLabel{color:#dce5f4;}");
-        surface_ = new VideoSurface(this);
+        setStyleSheet("QMainWindow{background:#07172f;color:#eaf6ff;}QMenuBar,QMenu,QToolBar{background:#12345e;color:#eaf6ff;}QPushButton{color:#fff;padding:8px;border:0;border-radius:5px;}QLabel{color:#eaf6ff;}");
+        stack_ = new QStackedWidget(this);
+        home_ = new XmbHomeWidget(stack_);
+        home_->setActionHandler([this](const QString &action) { handleHomeAction(action); });
+        surface_ = new VideoSurface(stack_);
         surface_->installEventFilter(this);
-        setCentralWidget(surface_);
-        buildMenus();
-        buildLibraryDock();
-        buildSavedGamesDock();
+        stack_->addWidget(home_); stack_->addWidget(surface_); setCentralWidget(stack_);
+        buildMenus(); menuBar()->hide();
+        buildLibraryDock(); buildSavedGamesDock();
+        findChild<QDockWidget *>("GameLibraryDock")->hide();
+        findChild<QDockWidget *>("SavedGamesDock")->hide();
+        auto *fullscreenShortcut = new QAction(this);
+        fullscreenShortcut->setShortcut(QKeySequence(Qt::Key_F11));
+        fullscreenShortcut->setShortcutContext(Qt::ApplicationShortcut);
+        addAction(fullscreenShortcut);
+        connect(fullscreenShortcut, &QAction::triggered, this, [this] { toggleFullscreen(); });
         statusBar()->showMessage("No core loaded");
         connect(&frameTimer_, &QTimer::timeout, this, [this] {
             if(!gameLoaded_||!coreRun_||paused_||!frameClock_.isValid()) return;
@@ -134,10 +250,17 @@ public:
             nextFrameNs_+=framePeriodNs_;
             if(now-nextFrameNs_>framePeriodNs_*3) nextFrameNs_=now+framePeriodNs_;
         });
-        loadSettings();
-        scanLibrary();
-        scanSavedGames();
+        loadSettings(); scanLibrary(); scanSavedGames();
+        QTimer::singleShot(0, this, [this] {
+            QSettings settings(configFilePath(), QSettings::IniFormat);
+            if (!settings.value("folderGuideShown", false).toBool()) {
+                settings.setValue("folderGuideShown", true);
+                showSettingsDialog();
+            }
+        });
     }
+
+    bool startFullscreen() const { return startFullscreen_; }
 
     ~RetroStationWindow() override {
 #ifdef Q_OS_WIN
@@ -396,6 +519,8 @@ private:
     using SetInputState = decltype(&retro_set_input_state);
 
     VideoSurface *surface_ = nullptr;
+    XmbHomeWidget *home_ = nullptr;
+    QStackedWidget *stack_ = nullptr;
     QLibrary core_;
     QTimer frameTimer_;
     QElapsedTimer frameClock_;
@@ -414,6 +539,7 @@ private:
     QListWidget *libraryList_ = nullptr;
     QListWidget *savedList_ = nullptr;
     QString savedGamesRoot_;
+    bool startFullscreen_ = false;
     QProcess *discDumpProcess_ = nullptr;
     QSet<unsigned> gamepadButtons_;
     int16_t analogLeftX_=0, analogLeftY_=0, analogRightX_=0, analogRightY_=0;
@@ -481,19 +607,100 @@ private:
     }
 
     QString appData() const {
-        const QString path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        const QString path = QDir::home().filePath("RetroStation");
+        const QStringList folders = {"Cores", "BIOS", "Games", "Saved Games", "Memory Cards", "Saves", "States", "Screenshots", "Config"};
         QDir().mkpath(path);
+        for (const QString &folder : folders) QDir().mkpath(QDir(path).filePath(folder));
         return path;
     }
+    QString folderPath(const QString &name) const { return QDir(appData()).filePath(name); }
+    QString configFilePath() const { return QDir(folderPath("Config")).filePath("settings.ini"); }
+    void openFolder(const QString &path) { QDir().mkpath(path); QDesktopServices::openUrl(QUrl::fromLocalFile(path)); }
+
+    void showSettingsDialog() {
+        QDialog dialog(this); dialog.setWindowTitle("RetroStation — настройки и расположение файлов"); dialog.setMinimumWidth(760);
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *intro = new QLabel("Все данные программы хранятся в одной папке пользователя.\nНа Windows: %USERPROFILE%\\RetroStation. На Linux: ~/RetroStation.\nAppData не используется.", &dialog);
+        intro->setWordWrap(true); layout->addWidget(intro);
+        auto *grid = new QGridLayout; grid->setColumnStretch(1, 1);
+        const QStringList names = {"Корневая папка", "Ядра PS1", "BIOS", "Игры", "Saved Games", "Карты памяти", "Сохранения игр", "Состояния", "Скриншоты", "Настройки"};
+        const QStringList paths = {appData(), folderPath("Cores"), folderPath("BIOS"), libraryRoot_, savedGamesRoot_, folderPath("Memory Cards"), folderPath("Saves"), folderPath("States"), folderPath("Screenshots"), folderPath("Config")};
+        for (int i = 0; i < names.size(); ++i) {
+            grid->addWidget(new QLabel(names[i] + ":", &dialog), i, 0);
+            auto *path = new QLineEdit(paths[i], &dialog); path->setReadOnly(true); grid->addWidget(path, i, 1);
+            auto *open = new QPushButton("Открыть", &dialog); const QString directory = paths[i];
+            connect(open, &QPushButton::clicked, &dialog, [this, directory] { openFolder(directory); }); grid->addWidget(open, i, 2);
+        }
+        layout->addLayout(grid);
+        auto *actions = new QHBoxLayout;
+        auto *core = new QPushButton("Выбрать ядро PS1…", &dialog);
+        auto *bios = new QPushButton("Выбрать BIOS…", &dialog);
+        auto *games = new QPushButton("Изменить папку игр…", &dialog);
+        auto *card = new QPushButton("Выбрать карту памяти…", &dialog);
+        actions->addWidget(core); actions->addWidget(bios); actions->addWidget(games); actions->addWidget(card); layout->addLayout(actions);
+        connect(core, &QPushButton::clicked, &dialog, [this] { selectCore(); });
+        connect(bios, &QPushButton::clicked, &dialog, [this] { selectBios(); });
+        connect(games, &QPushButton::clicked, &dialog, [this] { addGamesFolder(); });
+        connect(card, &QPushButton::clicked, &dialog, [this] { selectCard(); });
+        auto *fullscreen = new QCheckBox("Запускать RetroStation в полноэкранном режиме", &dialog);
+        fullscreen->setChecked(startFullscreen_);
+        connect(fullscreen, &QCheckBox::toggled, &dialog, [this](bool checked) { startFullscreen_ = checked; saveSettings(); });
+        layout->addWidget(fullscreen);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject); layout->addWidget(buttons);
+        dialog.exec();
+    }
+
+    void handleHomeAction(const QString &action) {
+        if (action == "launch") selectGame();
+        else if (action == "library") selectGameFromFolder(libraryRoot_, "Библиотека игр");
+        else if (action == "saved") selectGameFromFolder(savedGamesRoot_, "Сохранённые игры");
+        else if (action == "physical") openPhysicalDisc();
+        else if (action == "core") selectCore();
+        else if (action == "bios") selectBios();
+        else if (action == "games-folder") addGamesFolder();
+        else if (action == "memory-card") selectCard();
+        else if (action == "create-card") createCard();
+        else if (action == "save-state") saveState();
+        else if (action == "load-state") loadState();
+        else if (action == "pause") togglePause();
+        else if (action == "copy-game") saveCurrentGameToComputer();
+        else if (action == "fullscreen") toggleFullscreen();
+        else if (action == "settings") showSettingsDialog();
+        else if (action == "open-root") openFolder(appData());
+        else if (action == "screenshots") openFolder(folderPath("Screenshots"));
+        else if (action == "screenshot") takeScreenshot();
+        else if (action == "audio-info") {
+            const auto device = QMediaDevices::defaultAudioOutput();
+            QMessageBox::information(this, "Звук", device.isNull() ? "Системное устройство вывода звука не найдено." : "Устройство вывода звука:\n" + device.description());
+        } else if (action == "home") { if (gameLoaded_) stopGame(); else stack_->setCurrentWidget(home_); }
+        else if (action == "about") QMessageBox::about(this, "О RetroStation", "RetroStation — интерфейс эмулятора PlayStation 1 на Qt 6 и Libretro/Beetle PSX.\nНавигация вдохновлена PS3 XrossMediaBar.");
+    }
+
+    void selectGameFromFolder(const QString &folder, const QString &title) {
+        const QString path = QFileDialog::getOpenFileName(this, title, folder, "PlayStation images (*.cue *.bin *.iso *.chd *.pbp *.ccd *.toc *.m3u);;All files (*)");
+        if (path.isEmpty()) return;
+        if (!core_.isLoaded()) selectCore();
+        if (!core_.isLoaded()) return;
+        QString launchPath = path;
+        if (QFileInfo(path).suffix().compare("bin", Qt::CaseInsensitive) == 0) {
+            const QString cue = QFileInfo(path).dir().filePath(QFileInfo(path).completeBaseName() + ".cue");
+            if (QFileInfo::exists(cue)) launchPath = cue;
+        }
+        startGame(launchPath);
+    }
+
+    void toggleFullscreen() { if (isFullScreen()) showNormal(); else showFullScreen(); }
 
     void loadSettings() {
-        QSettings settings("Olexandr78", "RetroStation");
+        QSettings settings(configFilePath(), QSettings::IniFormat);
         corePath_ = settings.value("corePath").toString();
-        cardPath_ = settings.value("memoryCard").toString();
-        g_systemPath = settings.value("biosPath", appData() + "/system").toString().toUtf8();
-        g_savePath = (appData() + "/saves").toUtf8();
-        libraryRoot_ = settings.value("libraryPath", appData() + "/Games").toString();
-        savedGamesRoot_ = appData() + "/Saved Games";
+        cardPath_ = settings.value("memoryCard", folderPath("Memory Cards") + "/MemoryCard.mc").toString();
+        g_systemPath = settings.value("biosPath", folderPath("BIOS")).toString().toUtf8();
+        g_savePath = folderPath("Saves").toUtf8();
+        libraryRoot_ = settings.value("libraryPath", folderPath("Games")).toString();
+        savedGamesRoot_ = folderPath("Saved Games");
+        startFullscreen_ = settings.value("startFullscreen", false).toBool();
         QDir().mkpath(libraryRoot_);
         QDir().mkpath(savedGamesRoot_);
         QDir().mkpath(QString::fromUtf8(g_systemPath));
@@ -503,11 +710,14 @@ private:
         } else {
             QStringList candidates;
 #ifdef Q_OS_WIN
-            candidates << QCoreApplication::applicationDirPath()+"/cores/mednafen_psx_libretro.dll";
+            candidates << folderPath("Cores") + "/mednafen_psx_libretro.dll"
+                       << QCoreApplication::applicationDirPath()+"/cores/mednafen_psx_libretro.dll";
 #elif defined(Q_OS_MACOS)
-            candidates << QCoreApplication::applicationDirPath()+"/cores/mednafen_psx_libretro.dylib";
+            candidates << folderPath("Cores") + "/mednafen_psx_libretro.dylib"
+                       << QCoreApplication::applicationDirPath()+"/cores/mednafen_psx_libretro.dylib";
 #else
-            candidates << QCoreApplication::applicationDirPath()+"/cores/mednafen_psx_libretro.so"
+            candidates << folderPath("Cores") + "/mednafen_psx_libretro.so"
+                       << QCoreApplication::applicationDirPath()+"/cores/mednafen_psx_libretro.so"
                        << "/usr/lib/libretro/mednafen_psx_libretro.so"
                        << "/usr/lib/retrostation/mednafen_psx_libretro.so";
 #endif
@@ -518,7 +728,8 @@ private:
     }
 
     void saveSettings() {
-        QSettings settings("Olexandr78", "RetroStation");
+        QSettings settings(configFilePath(), QSettings::IniFormat);
+        settings.setValue("startFullscreen", startFullscreen_);
         settings.setValue("corePath", corePath_);
         settings.setValue("memoryCard", cardPath_);
         settings.setValue("biosPath", QString::fromUtf8(g_systemPath));
@@ -994,7 +1205,7 @@ private:
             return;
         }
         const QString path = QFileDialog::getSaveFileName(this, "Create PlayStation memory card",
-                                                          appData() + "/MemoryCard.mc", "Memory card (*.mc)");
+                                                          folderPath("Memory Cards") + "/MemoryCard.mc", "Memory card (*.mc)");
         if (path.isEmpty()) return;
         QByteArray card(128 * 1024, char(0xff));
         auto setFrameChecksum=[](QByteArray &frame) {
@@ -1122,6 +1333,7 @@ private:
         gameLoaded_ = true;
         paused_ = false;
         gamePath_ = path;
+        if (stack_) stack_->setCurrentWidget(surface_);
         coreGetAvInfo_(&avInfo_);
         if (!(avInfo_.timing.fps > 1.0 && avInfo_.timing.fps < 1000.0))
             avInfo_.timing.fps = 60.0;
@@ -1159,7 +1371,7 @@ private:
     }
 
     QString defaultStatePath() const {
-        const QString folder=appData()+"/states";
+        const QString folder=folderPath("States");
         QDir().mkpath(folder);
         QString name=QFileInfo(gamePath_).completeBaseName();
         name.replace(QRegularExpression("[^A-Za-z0-9._-]"),"_");
@@ -1229,7 +1441,7 @@ private:
     void takeScreenshot() {
         const QImage frame=surface_->currentFrame();
         if(frame.isNull()) { statusBar()->showMessage("No frame to capture",3000); return; }
-        const QString path=QFileDialog::getSaveFileName(this,"Save screenshot",appData()+"/screenshot.png","PNG image (*.png)");
+        const QString path=QFileDialog::getSaveFileName(this,"Save screenshot",folderPath("Screenshots")+"/screenshot.png","PNG image (*.png)");
         if(path.isEmpty()) return;
         if(!frame.save(path,"PNG")) QMessageBox::critical(this,"Screenshot","Could not save the screenshot.");
         else statusBar()->showMessage("Screenshot saved: "+QFileInfo(path).fileName(),4000);
@@ -1248,12 +1460,14 @@ private:
         }
         copyCardBack();
         gamePath_.clear();
+        if (stack_ && home_) stack_->setCurrentWidget(home_);
     }
 
 protected:
     void keyPressEvent(QKeyEvent *event) override {
         if (!event->isAutoRepeat()) g_keys.insert(event->key());
         if (event->key() == Qt::Key_Escape && gameLoaded_) stopGame();
+        else if (event->key() == Qt::Key_F11) toggleFullscreen();
         QMainWindow::keyPressEvent(event);
     }
 
@@ -1301,10 +1515,9 @@ int16_t RETRO_CALLCONV inputStateCallback(unsigned port, unsigned device, unsign
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    QCoreApplication::setOrganizationName("Olexandr78");
     QCoreApplication::setApplicationName("RetroStation");
     RetroStationWindow window;
-    if(qEnvironmentVariableIsSet("RETROSTATION_LIVE")) window.showFullScreen();
+    if(qEnvironmentVariableIsSet("RETROSTATION_LIVE") || window.startFullscreen()) window.showFullScreen();
     else window.show();
     return app.exec();
 }
