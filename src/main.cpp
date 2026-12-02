@@ -40,6 +40,9 @@
 #define NOMINMAX
 #include <Windows.h>
 #include <Xinput.h>
+#ifndef DIRECTINPUT_VERSION
+#define DIRECTINPUT_VERSION 0x0800
+#endif
 #include <dinput.h>
 #elif defined(Q_OS_LINUX)
 #include <fcntl.h>
