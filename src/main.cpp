@@ -165,6 +165,7 @@ public:
         audioDevice_->write(reinterpret_cast<const char *>(samples), bytes);
     }
 
+#ifdef Q_OS_WIN
     static BOOL CALLBACK enumJoystick(const DIDEVICEINSTANCE *instance, VOID *context) {
         auto *self=static_cast<RetroStationWindow *>(context);
         if(FAILED(self->directInput_->CreateDevice(instance->guidInstance,&self->directJoystick_,nullptr)))
@@ -178,6 +179,8 @@ public:
         self->directJoystick_->Acquire();
         return DIENUM_STOP;
     }
+
+#endif
 
     void pollGamepad() {
 #ifdef Q_OS_WIN
