@@ -291,6 +291,10 @@ public:
         case RETRO_DEVICE_ID_JOYPAD_RIGHT: key = Qt::Key_Right; break;
         case RETRO_DEVICE_ID_JOYPAD_L: key = Qt::Key_Q; break;
         case RETRO_DEVICE_ID_JOYPAD_R: key = Qt::Key_W; break;
+        case RETRO_DEVICE_ID_JOYPAD_L2: key = Qt::Key_1; break;
+        case RETRO_DEVICE_ID_JOYPAD_R2: key = Qt::Key_2; break;
+        case RETRO_DEVICE_ID_JOYPAD_L3: key = Qt::Key_3; break;
+        case RETRO_DEVICE_ID_JOYPAD_R3: key = Qt::Key_4; break;
         default: break;
         }
         return (key && g_keys.contains(key)) || gamepadButtons_.contains(id) ? 1 : 0;
