@@ -1,6 +1,8 @@
 #include <QApplication>
 #include <QAction>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QKeySequenceEdit>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -96,6 +98,10 @@ public:
         setMinimumSize(640, 480);
         setFocusPolicy(Qt::StrongFocus);
         setStyleSheet("background:#080a10;");
+        returnButton_ = new QPushButton("↩ В меню", this);
+        returnButton_->setStyleSheet("QPushButton{background:rgba(8,35,76,220);color:white;border:1px solid #8ecbff;border-radius:6px;padding:8px 14px;font-weight:bold;}QPushButton:hover{background:#27649b;}");
+        returnButton_->hide();
+        connect(returnButton_, &QPushButton::clicked, this, [this] { if (returnHandler_) returnHandler_(); });
     }
 
     void present(const QImage &frame) {
@@ -104,8 +110,13 @@ public:
     }
 
     QImage currentFrame() const { return frame_; }
+    void setReturnHandler(std::function<void()> handler) { returnHandler_ = std::move(handler); }
+    void setGameActive(bool active) { returnButton_->setVisible(active); }
+    void setAspectRatio(qreal ratio) { if (ratio > 0.5 && ratio < 3.0) aspectRatio_ = ratio; update(); }
+    void setScaleMode(int mode) { scaleMode_ = qBound(0, mode, 2); update(); }
 
 protected:
+    void resizeEvent(QResizeEvent *event) override { QWidget::resizeEvent(event); returnButton_->move(16, 16); }
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.fillRect(rect(), QColor("#080a10"));
@@ -115,16 +126,29 @@ protected:
                 "RETROSTATION\n\nSelect a Libretro PS1 core, then open a game image.");
             return;
         }
-        QSize scaled = frame_.size();
-        scaled.scale(size(), Qt::KeepAspectRatio);
-        QRect target(QPoint((width() - scaled.width()) / 2,
-                            (height() - scaled.height()) / 2), scaled);
+        QSizeF logical(frame_.width(), frame_.height());
+        if (scaleMode_ != 0) logical.setWidth(logical.height() * aspectRatio_);
+        QSizeF scaled = logical;
+        if (scaleMode_ == 0) {
+            scaled = QSizeF(frame_.size());
+        } else if (scaleMode_ == 1) {
+            const qreal factor = qMin(width() / scaled.width(), height() / scaled.height());
+            scaled *= factor;
+        } else {
+            scaled = QSizeF(size());
+        }
+        const QRectF target((width() - scaled.width()) / 2.0,
+                            (height() - scaled.height()) / 2.0, scaled.width(), scaled.height());
         painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
         painter.drawImage(target, frame_);
     }
 
 private:
     QImage frame_;
+    QPushButton *returnButton_ = nullptr;
+    std::function<void()> returnHandler_;
+    qreal aspectRatio_ = 4.0 / 3.0;
+    int scaleMode_ = 1;
 };
 
 
@@ -150,8 +174,8 @@ public:
             {"Настройки", "⚙", {"Все настройки и пути", "Выбрать ядро PS1", "Выбрать папку BIOS", "Папка игр", "Карта памяти (.mc)", "Создать карту памяти", "Полноэкранный режим"}, {"settings", "core", "bios", "games-folder", "memory-card", "create-card", "fullscreen"}},
             {"Фото", "▧", {"Открыть скриншоты", "Сделать снимок экрана"}, {"screenshots", "screenshot"}},
             {"Музыка", "♫", {"Устройство вывода звука"}, {"audio-info"}},
-            {"Видео", "▣", {"Полноэкранный режим", "Вернуться в меню"}, {"fullscreen", "home"}},
-            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Запустить игру PS2", "Запустить диск PS2 (E:)", "АвтоНастройка PS2", "АвтоНастройка PS1 (ядро + BIOS)", "Папка игр PS2", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library", "saved", "physical", "launch-ps2", "launch-ps2-disc", "auto-setup", "ps1-auto-setup", "ps2-folder", "save-state", "load-state", "pause", "copy-game"}},
+            {"Видео", "▣", {"Полноэкранный режим", "Вернуться в меню (не закрывая игру)"}, {"fullscreen", "home"}},
+            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Вернуться в игру", "Настройка клавиатуры и геймпада", "Запустить игру PS2", "Запустить диск PS2 (E:)", "АвтоНастройка PS2", "АвтоНастройка PS1 (ядро + BIOS)", "Папка игр PS2", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library", "saved", "physical", "resume", "input-settings", "launch-ps2", "launch-ps2-disc", "auto-setup", "ps1-auto-setup", "ps2-folder", "save-state", "load-state", "pause", "copy-game"}},
             {"Сеть", "◎", {"Открыть папку RetroStation", "Показать карту папок"}, {"open-root", "settings"}}
         };
         for (int i = 0; i < categories_.size(); ++i) {
@@ -233,6 +257,7 @@ public:
         home_->setActionHandler([this](const QString &action) { handleHomeAction(action); });
         surface_ = new VideoSurface(stack_);
         surface_->installEventFilter(this);
+        surface_->setReturnHandler([this] { showHomeWithoutStopping(); });
         stack_->addWidget(home_); stack_->addWidget(surface_); setCentralWidget(stack_);
         buildMenus(); menuBar()->hide();
         buildLibraryDock(); buildSavedGamesDock();
@@ -415,26 +440,9 @@ public:
         }
         if (device != RETRO_DEVICE_JOYPAD) return 0;
         int key = 0;
-        switch (id) {
-        case RETRO_DEVICE_ID_JOYPAD_B: key = Qt::Key_Z; break;
-        case RETRO_DEVICE_ID_JOYPAD_A: key = Qt::Key_X; break;
-        case RETRO_DEVICE_ID_JOYPAD_Y: key = Qt::Key_A; break;
-        case RETRO_DEVICE_ID_JOYPAD_X: key = Qt::Key_S; break;
-        case RETRO_DEVICE_ID_JOYPAD_START: key = Qt::Key_Return; break;
-        case RETRO_DEVICE_ID_JOYPAD_SELECT: key = Qt::Key_Backspace; break;
-        case RETRO_DEVICE_ID_JOYPAD_UP: key = Qt::Key_Up; break;
-        case RETRO_DEVICE_ID_JOYPAD_DOWN: key = Qt::Key_Down; break;
-        case RETRO_DEVICE_ID_JOYPAD_LEFT: key = Qt::Key_Left; break;
-        case RETRO_DEVICE_ID_JOYPAD_RIGHT: key = Qt::Key_Right; break;
-        case RETRO_DEVICE_ID_JOYPAD_L: key = Qt::Key_Q; break;
-        case RETRO_DEVICE_ID_JOYPAD_R: key = Qt::Key_W; break;
-        case RETRO_DEVICE_ID_JOYPAD_L2: key = Qt::Key_1; break;
-        case RETRO_DEVICE_ID_JOYPAD_R2: key = Qt::Key_2; break;
-        case RETRO_DEVICE_ID_JOYPAD_L3: key = Qt::Key_3; break;
-        case RETRO_DEVICE_ID_JOYPAD_R3: key = Qt::Key_4; break;
-        default: break;
-        }
-        return (key && g_keys.contains(key)) || gamepadButtons_.contains(id) ? 1 : 0;
+        key = keyboardMap_.value(id, defaultKeyboardKey(id));
+        const unsigned physicalButton = gamepadMap_.value(id, id);
+        return (key && g_keys.contains(key)) || gamepadButtons_.contains(physicalButton) ? 1 : 0;
     }
 
     bool environment(unsigned command, void *data) {
@@ -546,6 +554,9 @@ private:
     QProcess *setupProcess_ = nullptr;
     QProcess *ps1SetupProcess_ = nullptr;
     QSet<unsigned> gamepadButtons_;
+    QHash<unsigned, int> keyboardMap_;
+    QHash<unsigned, unsigned> gamepadMap_;
+    int videoScaleMode_ = 1;
     int16_t analogLeftX_=0, analogLeftY_=0, analogRightX_=0, analogRightY_=0;
 #ifdef Q_OS_WIN
     LPDIRECTINPUT8 directInput_ = nullptr;
@@ -582,6 +593,9 @@ private:
         file->addAction("Add games folder…", this, [this] { addGamesFolder(); });
         file->addAction("Open physical disc…", this, [this] { openPhysicalDisc(); });
         file->addSeparator();
+        file->addAction("Вернуться в игру", this, [this] { resumeGame(); });
+        file->addAction("Вернуться в меню (игру не закрывать)", this, [this] { showHomeWithoutStopping(); });
+        file->addAction("Настройка клавиатуры и геймпада…", this, [this] { showInputSettings(); });
         file->addAction("Eject game", this, [this] { stopGame(); });
         file->addSeparator();
         file->addAction("Quit", this, &QWidget::close);
@@ -608,6 +622,7 @@ private:
         saved->addAction("Refresh saved games", this, [this] { scanSavedGames(); });
         saved->addAction("Open saved games folder", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(savedGamesRoot_)); });
         auto *system = menuBar()->addMenu("&System");
+        system->addAction("Настройка клавиатуры и геймпада…", this, [this] { showInputSettings(); });
         system->addAction("Select BIOS folder…", this, [this] { selectBios(); });
         system->addAction("Pause / Resume", this, [this] { togglePause(); });
         system->addAction("Screenshot…", this, [this] { takeScreenshot(); });
@@ -652,6 +667,17 @@ private:
         connect(bios, &QPushButton::clicked, &dialog, [this] { selectBios(); });
         connect(games, &QPushButton::clicked, &dialog, [this] { addGamesFolder(); });
         connect(card, &QPushButton::clicked, &dialog, [this] { selectCard(); });
+        auto *input = new QPushButton("Настроить клавиатуру и геймпад…", &dialog);
+        layout->addWidget(input);
+        connect(input, &QPushButton::clicked, &dialog, [this] { showInputSettings(); });
+        auto *scaleLabel = new QLabel("Масштаб изображения:", &dialog);
+        auto *scale = new QComboBox(&dialog);
+        scale->addItem("Оригинальные пиксели (1:1)", 0);
+        scale->addItem("Вписать, сохраняя пропорции (рекомендуется)", 1);
+        scale->addItem("Растянуть на весь экран", 2);
+        scale->setCurrentIndex(videoScaleMode_);
+        auto *scaleRow = new QHBoxLayout; scaleRow->addWidget(scaleLabel); scaleRow->addWidget(scale, 1); layout->addLayout(scaleRow);
+        connect(scale, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, [this, scale](int index) { videoScaleMode_ = scale->itemData(index).toInt(); surface_->setScaleMode(videoScaleMode_); saveSettings(); });
         auto *fullscreen = new QCheckBox("Запускать RetroStation в полноэкранном режиме", &dialog);
         fullscreen->setChecked(startFullscreen_);
         connect(fullscreen, &QCheckBox::toggled, &dialog, [this](bool checked) { startFullscreen_ = checked; saveSettings(); });
@@ -666,6 +692,8 @@ private:
         else if (action == "library") selectGameFromFolder(libraryRoot_, "Библиотека игр");
         else if (action == "saved") selectGameFromFolder(savedGamesRoot_, "Сохранённые игры");
         else if (action == "physical") openPhysicalDisc();
+        else if (action == "resume") resumeGame();
+        else if (action == "input-settings") showInputSettings();
         else if (action == "launch-ps2") selectPs2Game();
         else if (action == "launch-ps2-disc") launchPs2Disc();
         else if (action == "auto-setup") autoSetupPs2();
@@ -688,7 +716,7 @@ private:
         else if (action == "audio-info") {
             const auto device = QMediaDevices::defaultAudioOutput();
             QMessageBox::information(this, "Звук", device.isNull() ? "Системное устройство вывода звука не найдено." : "Устройство вывода звука:\n" + device.description());
-        } else if (action == "home") { if (gameLoaded_) stopGame(); else stack_->setCurrentWidget(home_); }
+        } else if (action == "home") { showHomeWithoutStopping(); }
         else if (action == "about") QMessageBox::about(this, "О RetroStation", "RetroStation — интерфейс эмулятора PlayStation 1 на Qt 6 и Libretro/Beetle PSX.\nНавигация вдохновлена PS3 XrossMediaBar.");
     }
 
@@ -921,6 +949,13 @@ private:
         libraryRoot_ = settings.value("libraryPath", folderPath("Games")).toString();
         savedGamesRoot_ = folderPath("Saved Games");
         startFullscreen_ = settings.value("startFullscreen", false).toBool();
+        videoScaleMode_ = settings.value("videoScaleMode", 1).toInt();
+        surface_->setScaleMode(videoScaleMode_);
+        const auto ids = joypadIds();
+        for (unsigned id : ids) {
+            keyboardMap_[id] = settings.value(QString("input/keyboard/%1").arg(id), defaultKeyboardKey(id)).toInt();
+            gamepadMap_[id] = settings.value(QString("input/gamepad/%1").arg(id), id).toUInt();
+        }
         QDir().mkpath(libraryRoot_);
         QDir().mkpath(savedGamesRoot_);
         QDir().mkpath(QString::fromUtf8(g_systemPath));
@@ -954,6 +989,9 @@ private:
         settings.setValue("memoryCard", cardPath_);
         settings.setValue("biosPath", QString::fromUtf8(g_systemPath));
         settings.setValue("libraryPath", libraryRoot_);
+        settings.setValue("videoScaleMode", videoScaleMode_);
+        for (auto it = keyboardMap_.cbegin(); it != keyboardMap_.cend(); ++it) settings.setValue(QString("input/keyboard/%1").arg(it.key()), it.value());
+        for (auto it = gamepadMap_.cbegin(); it != gamepadMap_.cend(); ++it) settings.setValue(QString("input/gamepad/%1").arg(it.key()), it.value());
     }
 
     void buildLibraryDock() {
@@ -1464,6 +1502,107 @@ private:
 
     bool coreReady() const { return coreInitialized_ && core_.isLoaded(); }
 
+    static QList<unsigned> joypadIds() {
+        return {RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_Y,
+            RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_START, RETRO_DEVICE_ID_JOYPAD_SELECT,
+            RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN, RETRO_DEVICE_ID_JOYPAD_LEFT,
+            RETRO_DEVICE_ID_JOYPAD_RIGHT, RETRO_DEVICE_ID_JOYPAD_L, RETRO_DEVICE_ID_JOYPAD_R,
+            RETRO_DEVICE_ID_JOYPAD_L2, RETRO_DEVICE_ID_JOYPAD_R2, RETRO_DEVICE_ID_JOYPAD_L3,
+            RETRO_DEVICE_ID_JOYPAD_R3};
+    }
+    static QString joypadName(unsigned id) {
+        switch(id) {
+        case RETRO_DEVICE_ID_JOYPAD_B: return "Крест (B)";
+        case RETRO_DEVICE_ID_JOYPAD_A: return "Круг (A)";
+        case RETRO_DEVICE_ID_JOYPAD_Y: return "Квадрат (Y)";
+        case RETRO_DEVICE_ID_JOYPAD_X: return "Треугольник (X)";
+        case RETRO_DEVICE_ID_JOYPAD_START: return "Start";
+        case RETRO_DEVICE_ID_JOYPAD_SELECT: return "Select";
+        case RETRO_DEVICE_ID_JOYPAD_UP: return "Вверх";
+        case RETRO_DEVICE_ID_JOYPAD_DOWN: return "Вниз";
+        case RETRO_DEVICE_ID_JOYPAD_LEFT: return "Влево";
+        case RETRO_DEVICE_ID_JOYPAD_RIGHT: return "Вправо";
+        case RETRO_DEVICE_ID_JOYPAD_L: return "L1";
+        case RETRO_DEVICE_ID_JOYPAD_R: return "R1";
+        case RETRO_DEVICE_ID_JOYPAD_L2: return "L2";
+        case RETRO_DEVICE_ID_JOYPAD_R2: return "R2";
+        case RETRO_DEVICE_ID_JOYPAD_L3: return "Нажатие L3";
+        case RETRO_DEVICE_ID_JOYPAD_R3: return "Нажатие R3";
+        default: return QString("Кнопка %1").arg(id);
+        }
+    }
+    static int defaultKeyboardKey(unsigned id) {
+        switch(id) {
+        case RETRO_DEVICE_ID_JOYPAD_B: return Qt::Key_Z;
+        case RETRO_DEVICE_ID_JOYPAD_A: return Qt::Key_X;
+        case RETRO_DEVICE_ID_JOYPAD_Y: return Qt::Key_A;
+        case RETRO_DEVICE_ID_JOYPAD_X: return Qt::Key_S;
+        case RETRO_DEVICE_ID_JOYPAD_START: return Qt::Key_Return;
+        case RETRO_DEVICE_ID_JOYPAD_SELECT: return Qt::Key_Backspace;
+        case RETRO_DEVICE_ID_JOYPAD_UP: return Qt::Key_Up;
+        case RETRO_DEVICE_ID_JOYPAD_DOWN: return Qt::Key_Down;
+        case RETRO_DEVICE_ID_JOYPAD_LEFT: return Qt::Key_Left;
+        case RETRO_DEVICE_ID_JOYPAD_RIGHT: return Qt::Key_Right;
+        case RETRO_DEVICE_ID_JOYPAD_L: return Qt::Key_Q;
+        case RETRO_DEVICE_ID_JOYPAD_R: return Qt::Key_W;
+        case RETRO_DEVICE_ID_JOYPAD_L2: return Qt::Key_1;
+        case RETRO_DEVICE_ID_JOYPAD_R2: return Qt::Key_2;
+        case RETRO_DEVICE_ID_JOYPAD_L3: return Qt::Key_3;
+        case RETRO_DEVICE_ID_JOYPAD_R3: return Qt::Key_4;
+        default: return 0;
+        }
+    }
+    void showInputSettings() {
+        QDialog dialog(this);
+        dialog.setWindowTitle("RetroStation — управление");
+        dialog.setMinimumSize(760, 680);
+        auto *root = new QVBoxLayout(&dialog);
+        auto *hint = new QLabel("Назначай клавиши и физические кнопки геймпада для каждой команды PS1. Настройки сохраняются в Config/settings.ini.", &dialog);
+        hint->setWordWrap(true); root->addWidget(hint);
+        auto *grid = new QGridLayout;
+        grid->addWidget(new QLabel("Кнопка PS1", &dialog), 0, 0);
+        grid->addWidget(new QLabel("Клавиатура", &dialog), 0, 1);
+        grid->addWidget(new QLabel("Кнопка геймпада", &dialog), 0, 2);
+        QHash<unsigned, QKeySequenceEdit *> keyEditors;
+        QHash<unsigned, QComboBox *> padEditors;
+        const auto ids = joypadIds();
+        for (int row = 0; row < ids.size(); ++row) {
+            const unsigned id = ids[row];
+            grid->addWidget(new QLabel(joypadName(id), &dialog), row + 1, 0);
+            auto *key = new QKeySequenceEdit(QKeySequence(keyboardMap_.value(id, defaultKeyboardKey(id))), &dialog);
+            key->setMaximumSequenceLength(1);
+            keyEditors.insert(id, key);
+            grid->addWidget(key, row + 1, 1);
+            auto *pad = new QComboBox(&dialog);
+            for (unsigned source : ids) pad->addItem(joypadName(source), source);
+            int selected = pad->findData(gamepadMap_.value(id, id));
+            pad->setCurrentIndex(selected >= 0 ? selected : pad->findData(id));
+            padEditors.insert(id, pad);
+            grid->addWidget(pad, row + 1, 2);
+        }
+        root->addLayout(grid, 1);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        auto *reset = buttons->addButton("По умолчанию", QDialogButtonBox::ResetRole);
+        connect(reset, &QPushButton::clicked, &dialog, [&] {
+            for (unsigned id : ids) {
+                keyEditors[id]->clear();
+                keyEditors[id]->setKeySequence(QKeySequence(defaultKeyboardKey(id)));
+                padEditors[id]->setCurrentIndex(padEditors[id]->findData(id));
+            }
+        });
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        root->addWidget(buttons);
+        if (dialog.exec() != QDialog::Accepted) return;
+        for (unsigned id : ids) {
+            const QKeySequence seq = keyEditors[id]->keySequence();
+            keyboardMap_[id] = seq.isEmpty() ? 0 : seq[0].toCombined();
+            gamepadMap_[id] = padEditors[id]->currentData().toUInt();
+        }
+        saveSettings();
+        statusBar()->showMessage("Раскладки клавиатуры и геймпада сохранены.", 5000);
+    }
+
     void selectCore() {
 #ifdef Q_OS_WIN
         const QString filter = "Libretro core (*.dll)";
@@ -1731,7 +1870,10 @@ private:
         paused_ = false;
         gamePath_ = path;
         if (stack_) stack_->setCurrentWidget(surface_);
+        surface_->setGameActive(true);
         coreGetAvInfo_(&avInfo_);
+        surface_->setAspectRatio(avInfo_.geometry.aspect_ratio > 0.5f ? avInfo_.geometry.aspect_ratio : 4.0 / 3.0);
+        surface_->setScaleMode(videoScaleMode_);
         if (!(avInfo_.timing.fps > 1.0 && avInfo_.timing.fps < 1000.0))
             avInfo_.timing.fps = 60.0;
         startAudio(avInfo_.timing.sample_rate);
@@ -1844,11 +1986,33 @@ private:
         else statusBar()->showMessage("Screenshot saved: "+QFileInfo(path).fileName(),4000);
     }
 
+    void showHomeWithoutStopping() {
+        if (!gameLoaded_) { if (stack_ && home_) stack_->setCurrentWidget(home_); return; }
+        paused_ = true;
+        frameTimer_.stop();
+        if (stack_ && home_) stack_->setCurrentWidget(home_);
+        statusBar()->showMessage("Игра не закрыта. Нажми «Вернуться в игру», чтобы продолжить.", 6000);
+    }
+
+    void resumeGame() {
+        if (!gameLoaded_) { statusBar()->showMessage("Сейчас нет запущенной игры.", 3000); return; }
+        if (stack_ && surface_) stack_->setCurrentWidget(surface_);
+        surface_->setGameActive(true);
+        if (paused_) {
+            paused_ = false;
+            nextFrameNs_ = frameClock_.isValid() ? frameClock_.nsecsElapsed() + framePeriodNs_ : framePeriodNs_;
+            frameTimer_.start();
+        }
+        surface_->setFocus();
+        statusBar()->showMessage("Игра продолжена: " + QFileInfo(gamePath_).fileName(), 4000);
+    }
+
     void stopGame() {
         frameTimer_.stop();
         paused_=false;
         if (gameLoaded_ && coreUnloadGame_) coreUnloadGame_();
         gameLoaded_ = false;
+        if (surface_) surface_->setGameActive(false);
         if (audioSink_) {
             audioSink_->stop();
             delete audioSink_;
@@ -1863,7 +2027,7 @@ private:
 protected:
     void keyPressEvent(QKeyEvent *event) override {
         if (!event->isAutoRepeat()) g_keys.insert(event->key());
-        if (event->key() == Qt::Key_Escape && gameLoaded_) stopGame();
+        if (event->key() == Qt::Key_Escape && gameLoaded_) showHomeWithoutStopping();
         else if (event->key() == Qt::Key_F11) toggleFullscreen();
         QMainWindow::keyPressEvent(event);
     }
@@ -1871,7 +2035,7 @@ protected:
     bool eventFilter(QObject *watched,QEvent *event) override {
         if(watched==surface_ && event->type()==QEvent::KeyPress) {
             auto *k=static_cast<QKeyEvent*>(event); if(!k->isAutoRepeat()) g_keys.insert(k->key());
-            if(k->key()==Qt::Key_Escape&&gameLoaded_) stopGame(); return true;
+            if(k->key()==Qt::Key_Escape&&gameLoaded_) showHomeWithoutStopping(); return true;
         }
         if(watched==surface_ && event->type()==QEvent::KeyRelease) {
             auto *k=static_cast<QKeyEvent*>(event); if(!k->isAutoRepeat()) g_keys.remove(k->key()); return true;
