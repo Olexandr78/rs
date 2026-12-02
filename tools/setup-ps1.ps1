@@ -23,9 +23,9 @@ try {
     Write-Output "Ядро помещено в $dll"
     Write-Output "Скачиваю BIOS SCPH1001.BIN"
     Invoke-WebRequest -UseBasicParsing -Uri "https://ps1emulator.com/SCPH1001.BIN" -OutFile $bios
-    if (-not (Test-Path $bios) -or (Get-Item $bios).Length -lt 128KB -or (Get-Item $bios).Length -gt 4MB) {
+    if (-not (Test-Path $bios) -or (Get-Item $bios).Length -ne 512KB) {
         Remove-Item $bios -Force -ErrorAction SilentlyContinue
-        throw "BIOS SCPH1001.BIN не прошёл проверку размера (ожидается файл BIOS, а не HTML-страница)."
+        throw "BIOS SCPH1001.BIN не прошёл проверку: для SCPH1001 ожидается BIOS размером 512 KiB, а не HTML-страница."
     }
     Write-Output "BIOS сохранён в $bios"
     Write-Output "PS1 core and BIOS setup completed."

@@ -16,9 +16,9 @@ install -m 0644 "$CORE" "$CORE_DIR/mednafen_psx_libretro.so"
 echo "Скачиваю BIOS SCPH1001.BIN"
 curl -fL --retry 3 "https://ps1emulator.com/SCPH1001.BIN" -o "$BIOS_DIR/SCPH1001.BIN"
 SIZE="$(wc -c < "$BIOS_DIR/SCPH1001.BIN")"
-if [ "$SIZE" -lt 131072 ] || [ "$SIZE" -gt 4194304 ]; then
+if [ "$SIZE" -ne 524288 ]; then
   rm -f "$BIOS_DIR/SCPH1001.BIN"
-  echo "BIOS не прошёл проверку размера (получен не BIOS-файл)."
+  echo "BIOS не прошёл проверку: для SCPH1001 ожидается ровно 512 KiB."
   exit 1
 fi
 echo "PS1 core and BIOS setup completed."
