@@ -4,6 +4,15 @@ param(
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+$runtime = Join-Path $env:TEMP "RetroStation-vc_redist.x64.exe"
+$runtimePresent = Test-Path (Join-Path $env:WINDIR "System32\\vcruntime140.dll")
+if (-not $runtimePresent) {
+    Write-Output "Скачиваю Microsoft Visual C++ x64 Runtime"
+    Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $runtime
+    $runtimeProcess = Start-Process -FilePath $runtime -ArgumentList @("/install","/quiet","/norestart") -Wait -PassThru
+    if ($runtimeProcess.ExitCode -notin @(0,3010)) { throw "Установка Visual C++ Runtime завершилась с кодом $($runtimeProcess.ExitCode)." }
+    Remove-Item $runtime -Force -ErrorAction SilentlyContinue
+}
 $release = Invoke-RestMethod -Headers @{ "User-Agent" = "RetroStation-AutoSetup" } -Uri "https://api.github.com/repos/PCSX2/pcsx2/releases/latest"
 $asset = $release.assets | Where-Object { $_.name -match "windows-x64-Qt\.7z$" } | Select-Object -First 1
 if (-not $asset) { throw "Официальный релиз PCSX2 не содержит Windows x64 portable archive." }

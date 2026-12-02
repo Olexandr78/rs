@@ -768,7 +768,7 @@ private:
         while (it.hasNext()) { it.next(); biosFound = true; break; }
         if (!biosFound) {
             QMessageBox::warning(this, "Нужен BIOS PS2",
-                "Положи собственный BIOS PS2 (.bin) в папку:\\n" + QDir::toNativeSeparators(ps2BiosPath()));
+                "Положи собственный BIOS PS2 (.bin) в папку:\n" + QDir::toNativeSeparators(ps2BiosPath()));
             openFolder(ps2BiosPath());
             return;
         }
