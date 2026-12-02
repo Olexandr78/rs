@@ -8,6 +8,9 @@ on:
       - "third_party/**"
       - "config/**"
       - ".github/workflows/bootable-iso.yml"
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   live-iso:
     runs-on: ubuntu-24.04
