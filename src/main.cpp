@@ -587,7 +587,7 @@ private:
         const QString ext=QFileInfo(source).suffix().toLower();
         if(ext=="ccd") {
             const QFileInfo info(source);
-            for(const QString &suffix:{"img","sub"}) {
+            for(const QString &suffix:QStringList{"img","sub"}) {
                 const QString dep=info.dir().filePath(info.completeBaseName()+"."+suffix);
                 if(QFileInfo::exists(dep)) files<<dep;
             }
