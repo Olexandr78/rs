@@ -19,7 +19,7 @@ jobs:
       - name: Install live-build
         run: |
           sudo apt-get update
-          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools debian-archive-keyring
+          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools debian-archive-keyring isolinux syslinux-common
       - name: Configure Debian Live
         run: |
           mkdir -p config/package-lists config/includes.chroot/opt/retrostation config/hooks/live
@@ -27,6 +27,16 @@ jobs:
           chmod +x config/hooks/live/010-build-retrostation.hook.chroot
           LB_SECURITY=false lb config --mode debian --keyring-packages debian-archive-keyring --bootstrap-keyring debian-archive-keyring --distribution bookworm --archive-areas "main contrib non-free-firmware" --binary-images iso-hybrid --bootappend-live "boot=live components persistence quiet splash" --debian-installer false --linux-packages none --apt-recommends false --mirror-bootstrap http://deb.debian.org/debian --mirror-chroot http://deb.debian.org/debian --mirror-binary http://deb.debian.org/debian --security false
           grep -q '^LB_SECURITY=' config/chroot && sed -i 's/^LB_SECURITY=.*/LB_SECURITY="false"/' config/chroot || true
+      - name: Prepare BIOS bootloader files
+        run: |
+          sudo mkdir -p /root/isolinux
+          ISOLINUX_BIN="$(dpkg -L isolinux | awk '/\/isolinux\.bin$/ {print; exit}')"
+          VESAMENU="$(dpkg -L syslinux-common | awk '/\/vesamenu\.c32$/ {print; exit}')"
+          test -n "$ISOLINUX_BIN"
+          test -n "$VESAMENU"
+          sudo cp "$ISOLINUX_BIN" /root/isolinux/isolinux.bin
+          sudo cp "$VESAMENU" /root/isolinux/vesamenu.c32
+          sudo cp /usr/lib/syslinux/modules/bios/*.c32 /root/isolinux/ || true
       - name: Build ISO
         run: sudo lb build
       - name: Publish ISO artifact
