@@ -194,6 +194,7 @@ public:
     void pollGamepad() {
 #ifdef Q_OS_WIN
         gamepadButtons_.clear();
+        analogLeftX_=analogLeftY_=analogRightX_=analogRightY_=0;
         XINPUT_STATE state{};
         if (XInputGetState(0,&state)!=ERROR_SUCCESS) {
             if(!directInput_) {
@@ -206,6 +207,10 @@ public:
                 if(FAILED(hr)) { directJoystick_->Acquire(); directJoystick_->Poll(); }
                 DIJOYSTATE2 js{};
                 if(SUCCEEDED(directJoystick_->GetDeviceState(sizeof(js),&js))) {
+                    analogLeftX_=qBound(-32767,js.lX-32767,32767);
+                    analogLeftY_=qBound(-32767,js.lY-32767,32767);
+                    analogRightX_=qBound(-32767,js.lRx-32767,32767);
+                    analogRightY_=qBound(-32767,js.lRy-32767,32767);
                     const BYTE map[]={RETRO_DEVICE_ID_JOYPAD_B,RETRO_DEVICE_ID_JOYPAD_A,
                         RETRO_DEVICE_ID_JOYPAD_Y,RETRO_DEVICE_ID_JOYPAD_X,RETRO_DEVICE_ID_JOYPAD_L,
                         RETRO_DEVICE_ID_JOYPAD_R,RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_START,
@@ -226,6 +231,10 @@ public:
             }
             return;
         }
+        analogLeftX_=state.Gamepad.sThumbLX;
+        analogLeftY_=qint16(-state.Gamepad.sThumbLY);
+        analogRightX_=state.Gamepad.sThumbRX;
+        analogRightY_=qint16(-state.Gamepad.sThumbRY);
         const WORD b=state.Gamepad.wButtons;
         const std::pair<WORD,unsigned> map[]={{XINPUT_GAMEPAD_DPAD_UP,RETRO_DEVICE_ID_JOYPAD_UP},{XINPUT_GAMEPAD_DPAD_DOWN,RETRO_DEVICE_ID_JOYPAD_DOWN},{XINPUT_GAMEPAD_DPAD_LEFT,RETRO_DEVICE_ID_JOYPAD_LEFT},{XINPUT_GAMEPAD_DPAD_RIGHT,RETRO_DEVICE_ID_JOYPAD_RIGHT},{XINPUT_GAMEPAD_A,RETRO_DEVICE_ID_JOYPAD_B},{XINPUT_GAMEPAD_B,RETRO_DEVICE_ID_JOYPAD_A},{XINPUT_GAMEPAD_X,RETRO_DEVICE_ID_JOYPAD_Y},{XINPUT_GAMEPAD_Y,RETRO_DEVICE_ID_JOYPAD_X},{XINPUT_GAMEPAD_START,RETRO_DEVICE_ID_JOYPAD_START},{XINPUT_GAMEPAD_BACK,RETRO_DEVICE_ID_JOYPAD_SELECT},{XINPUT_GAMEPAD_LEFT_SHOULDER,RETRO_DEVICE_ID_JOYPAD_L},{XINPUT_GAMEPAD_RIGHT_SHOULDER,RETRO_DEVICE_ID_JOYPAD_R}};
         for(const auto &m:map) if(b&m.first) gamepadButtons_.insert(m.second);
@@ -244,6 +253,10 @@ public:
                 const unsigned map[]={RETRO_DEVICE_ID_JOYPAD_B,RETRO_DEVICE_ID_JOYPAD_A,RETRO_DEVICE_ID_JOYPAD_Y,RETRO_DEVICE_ID_JOYPAD_X,RETRO_DEVICE_ID_JOYPAD_L,RETRO_DEVICE_ID_JOYPAD_R,RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_START};
                 if(e.number<sizeof(map)/sizeof(map[0])) { if(e.value) gamepadButtons_.insert(map[e.number]); else gamepadButtons_.remove(map[e.number]); }
             } else if(type==JS_EVENT_AXIS) {
+                if(e.number==0) analogLeftX_=e.value;
+                else if(e.number==1) analogLeftY_=e.value;
+                else if(e.number==2) analogRightX_=e.value;
+                else if(e.number==3) analogRightY_=e.value;
                 const unsigned negative=(e.number==0)?RETRO_DEVICE_ID_JOYPAD_LEFT:(e.number==1?RETRO_DEVICE_ID_JOYPAD_UP:RETRO_DEVICE_ID_JOYPAD_LEFT);
                 const unsigned positive=(e.number==0)?RETRO_DEVICE_ID_JOYPAD_RIGHT:(e.number==1?RETRO_DEVICE_ID_JOYPAD_DOWN:RETRO_DEVICE_ID_JOYPAD_RIGHT);
                 if(e.number<2) { if(e.value < -16000) gamepadButtons_.insert(negative); else gamepadButtons_.remove(negative); if(e.value>16000) gamepadButtons_.insert(positive); else gamepadButtons_.remove(positive); }
@@ -252,7 +265,17 @@ public:
 #endif
     }
 
-    int16_t readInput(unsigned device, unsigned id) const {
+    int16_t readInput(unsigned device, unsigned index, unsigned id) const {
+        if(device==RETRO_DEVICE_ANALOG) {
+            if(index==RETRO_DEVICE_INDEX_ANALOG_LEFT) {
+                if(id==RETRO_DEVICE_ID_ANALOG_X) return analogLeftX_;
+                if(id==RETRO_DEVICE_ID_ANALOG_Y) return analogLeftY_;
+            } else if(index==RETRO_DEVICE_INDEX_ANALOG_RIGHT) {
+                if(id==RETRO_DEVICE_ID_ANALOG_X) return analogRightX_;
+                if(id==RETRO_DEVICE_ID_ANALOG_Y) return analogRightY_;
+            }
+            return 0;
+        }
         if (device != RETRO_DEVICE_JOYPAD) return 0;
         int key = 0;
         switch (id) {
@@ -377,6 +400,7 @@ private:
     QString savedGamesRoot_;
     QProcess *discDumpProcess_ = nullptr;
     QSet<unsigned> gamepadButtons_;
+    int16_t analogLeftX_=0, analogLeftY_=0, analogRightX_=0, analogRightY_=0;
 #ifdef Q_OS_WIN
     LPDIRECTINPUT8 directInput_ = nullptr;
     LPDIRECTINPUTDEVICE8 directJoystick_ = nullptr;
@@ -1135,7 +1159,7 @@ size_t RETRO_CALLCONV audioBatchCallback(const int16_t *data, size_t frames) {
 void RETRO_CALLCONV inputPollCallback() { if(g_window) g_window->pollGamepad(); }
 int16_t RETRO_CALLCONV inputStateCallback(unsigned port, unsigned device, unsigned index, unsigned id) {
     Q_UNUSED(port); Q_UNUSED(index);
-    return g_window ? g_window->readInput(device, id) : 0;
+    return g_window ? g_window->readInput(device, index, id) : 0;
 }
 }
 
