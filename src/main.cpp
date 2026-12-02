@@ -1596,7 +1596,7 @@ private:
         if (dialog.exec() != QDialog::Accepted) return;
         for (unsigned id : ids) {
             const QKeySequence seq = keyEditors[id]->keySequence();
-            keyboardMap_[id] = seq.isEmpty() ? 0 : seq[0].toCombined();
+            keyboardMap_[id] = seq.isEmpty() ? 0 : seq[0].key();
             gamepadMap_[id] = padEditors[id]->currentData().toUInt();
         }
         saveSettings();
