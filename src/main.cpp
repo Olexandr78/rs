@@ -35,13 +35,7 @@
 #include <QHash>
 #ifdef Q_OS_WIN
 #ifndef _AMD64_
-#if defined(_M_X64)
 #define _AMD64_
-#elif defined(_M_IX86)
-#define _X86_
-#elif defined(_M_ARM64)
-#define _ARM64_
-#endif
 #endif
 #define NOMINMAX
 #include <Windows.h>
@@ -474,7 +468,7 @@ private:
             QFile descriptor(source);
             if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) return false;
             const QString body=QString::fromUtf8(descriptor.readAll());
-            const QRegularExpression rx(R"(^\s*FILE\s+"?([^"\s]+)"?)",QRegularExpression::MultilineOption);
+            const QRegularExpression rx(R"rx(^\s*FILE\s+"?([^"\s]+)"?)rx",QRegularExpression::MultilineOption);
             auto m=rx.globalMatch(body);
             while(m.hasNext()) {
                 const QString dep=QFileInfo(source).dir().filePath(m.next().captured(1));
