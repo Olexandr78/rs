@@ -11,7 +11,9 @@ RetroStation is a Qt 6 desktop frontend for PlayStation 1 Libretro cores.
 - A dockable game library scans a chosen folder recursively, avoids listing BIN tracks separately when a same-name CUE exists, and launches titles on double-click.
 - Imports CUE/M3U disc sets with referenced track files into the library.
 - Detects optical drives (Windows and Linux) and passes the device path to the selected core; actual physical-disc support depends on that core.
-- Native gamepad input: XInput on Windows and Linux joystick devices (`/dev/input/js0`), alongside keyboard controls.
+- Native gamepad input: XInput and DirectInput on Windows; Linux joystick devices (`/dev/input/js0`); keyboard controls remain available.
+- Uses Libretro's disk-control callbacks for eject/insert and multi-disc next/previous actions when the selected core exposes them.
+- Core API version is checked before initialization; legacy core options are initialized from their declared defaults.
 - Keyboard mapping:
   - D-pad: arrow keys
   - Cross: Z
@@ -46,15 +48,17 @@ On Windows, run `build/Release/retrostation.exe`. On Linux, run `build/retrostat
 4. Optionally create or select a memory card under **File**.
 5. Choose **File → Open game image** and select a disc image supported by the core.
 
+The project builds the open-source Beetle PSX Libretro core separately for Windows/Linux. The Debian Live ISO build compiles and installs the core into the image. Desktop users can place the downloaded core library in a `cores` subfolder beside the application; RetroStation checks that folder automatically. Beetle PSX uses OpenBIOS when no firmware is supplied, while user-provided BIOS files can be placed in the configured system folder.
+
 The core's own compatibility and format support determine which games can run. Use game images and BIOS files that you are legally entitled to use.
 
 ## Current limitations
 
 - This is a desktop frontend, not a self-contained PlayStation emulator: a compatible Libretro core must be supplied by the user.
 - Physical optical-disc reading/ejection is not implemented yet; use a disc image.
-- Save-state UI, automatic multi-disc playlist management, and per-game profiles are not implemented yet.
-- Physical-disc loading is attempted through the selected core's device-path support; not every core/platform supports raw optical devices.
-- The bootable ISO is produced by a separate Debian Live workflow and still requires a compatible external Libretro PS1 core and user-supplied BIOS.
+- Save-state UI, per-game profiles, controller remapping UI and analog DualShock axes are not implemented yet.
+- Physical-disc loading is attempted through the selected core's raw-device support. Beetle PSX supports physical CD-ROM playback; the operating system must grant access to the optical drive. Copying/ripping a physical disc into an image file is not implemented yet.
+- The bootable ISO workflow builds the Debian Live system and Beetle PSX core; the BIOS can use Beetle's OpenBIOS fallback or a user-supplied image.
 - The memory-card bridge uses the selected card file as the core's per-game `.srm` save file. Compatibility depends on the core's memory-card implementation.
 - Only the video pixel formats XRGB8888 and RGB565 are accepted.
 
