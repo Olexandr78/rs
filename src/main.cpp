@@ -585,6 +585,13 @@ private:
         QDir().mkpath(folder);
         QStringList files{source};
         const QString ext=QFileInfo(source).suffix().toLower();
+        if(ext=="ccd") {
+            const QFileInfo info(source);
+            for(const QString &suffix:{"img","sub"}) {
+                const QString dep=info.dir().filePath(info.completeBaseName()+"."+suffix);
+                if(QFileInfo::exists(dep)) files<<dep;
+            }
+        }
         if(ext=="cue"||ext=="toc"||ext=="m3u") {
             QFile descriptor(source);
             if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) return false;
@@ -623,9 +630,13 @@ private:
     }
 
     void importGame() {
-        const QString source=QFileDialog::getOpenFileName(this,"Import PlayStation game",{},
+        QString source=QFileDialog::getOpenFileName(this,"Import PlayStation game",{},
             "PlayStation images (*.cue *.bin *.iso *.chd *.pbp *.ccd *.toc *.m3u)");
         if(source.isEmpty()) return;
+        if(QFileInfo(source).suffix().compare("bin",Qt::CaseInsensitive)==0) {
+            const QString cue=QFileInfo(source).dir().filePath(QFileInfo(source).completeBaseName()+".cue");
+            if(QFileInfo::exists(cue)) source=cue;
+        }
         const QString folder=QDir(libraryRoot_).filePath(QFileInfo(source).completeBaseName());
         if(!importDiscSet(source,folder)) {
             QMessageBox::critical(this,"Import failed","Could not copy the image or one of its referenced tracks.");
