@@ -465,35 +465,44 @@ private:
     bool importDiscSet(const QString &source,const QString &folder) {
         QDir().mkpath(folder);
         QStringList files{source};
-        const auto ext=QFileInfo(source).suffix().toLower();
+        const QString ext=QFileInfo(source).suffix().toLower();
         if(ext=="cue"||ext=="m3u") {
             QFile descriptor(source);
             if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) return false;
             const QString body=QString::fromUtf8(descriptor.readAll());
-            const QRegularExpression rx(R"rx(^\s*FILE\s+"?([^"\s]+)"?)rx",QRegularExpression::MultilineOption);
-            auto m=rx.globalMatch(body);
-            while(m.hasNext()) {
-                const QString dep=QFileInfo(source).dir().filePath(m.next().captured(1));
-                if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
-            }
-            if(ext=="m3u") {
-                const QRegularExpression listRx(R"(^\s*([^#\s][^\r\n]*)\s*$)",QRegularExpression::MultilineOption);
-                auto lm=listRx.globalMatch(body);
-                while(lm.hasNext()) {
-                    const QString dep=QFileInfo(source).dir().filePath(lm.next().captured(1).trimmed());
+            if(ext=="cue") {
+                const QRegularExpression rx(R"rx(^\s*FILE\s+(?:"([^"]+)"|(\S+))\s+\S+)rx",
+                                            QRegularExpression::MultilineOption|QRegularExpression::CaseInsensitiveOption);
+                auto m=rx.globalMatch(body);
+                while(m.hasNext()) {
+                    const auto match=m.next();
+                    const QString name=match.captured(1).isEmpty()?match.captured(2):match.captured(1);
+                    const QString dep=QFileInfo(source).dir().filePath(name);
+                    if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
+                }
+            } else {
+                const QRegularExpression rx(R"rx(^\s*([^#\s][^\r\n]*)\s*$)rx",
+                                            QRegularExpression::MultilineOption);
+                auto m=rx.globalMatch(body);
+                while(m.hasNext()) {
+                    const QString name=m.next().captured(1).trimmed();
+                    const QString dep=QFileInfo(source).dir().filePath(name);
                     if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
                 }
             }
         }
-        for(const auto &src:files) {
-            const QString dst=QDir(folder).filePath(QFileInfo(src).fileName());
+        const QDir sourceDir=QFileInfo(source).dir();
+        for(const QString &src:files) {
+            QString relative=sourceDir.relativeFilePath(src);
+            if(relative=="."||relative.startsWith("../")) relative=QFileInfo(src).fileName();
+            const QString dst=QDir(folder).filePath(relative);
             if(QFileInfo(src).absoluteFilePath()==QFileInfo(dst).absoluteFilePath()) continue;
+            QDir().mkpath(QFileInfo(dst).absolutePath());
             QFile::remove(dst);
             if(!QFile::copy(src,dst)) return false;
         }
         return true;
     }
-
     void importGame() {
         const QString src=QFileDialog::getOpenFileName(this,"Import PlayStation game",{},
             "PlayStation images (*.cue *.bin *.iso *.chd *.pbp *.ccd *.toc *.m3u)");
