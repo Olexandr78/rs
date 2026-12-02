@@ -592,46 +592,83 @@ private:
         const QString targetName=targetInfo.fileName();
         const QString stageName=targetName+".importing";
         const QString backupName=targetName+".previous";
-        QDir(parent.filePath(stageName)).removeRecursively();
         const QString stagePath=parent.filePath(stageName);
+        QDir(stagePath).removeRecursively();
         if(!QDir().mkpath(stagePath)) return false;
 
-        QStringList files{source};
-        const QString ext=QFileInfo(source).suffix().toLower();
-        if(ext=="ccd") {
-            const QFileInfo info(source);
-            for(const QString &suffix:QStringList{"img","sub"}) {
-                const QString dep=info.dir().filePath(info.completeBaseName()+"."+suffix);
-                if(QFileInfo::exists(dep)) files<<dep;
-            }
-        }
-        if(ext=="cue"||ext=="toc"||ext=="m3u") {
-            QFile descriptor(source);
-            if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) {
+        QStringList files;
+        QStringList pending{source};
+        QSet<QString> seen;
+        while(!pending.isEmpty()) {
+            const QString current=pending.takeFirst();
+            const QString absolute=QFileInfo(current).absoluteFilePath();
+            if(seen.contains(absolute)) continue;
+            seen.insert(absolute);
+            if(!QFileInfo::exists(absolute)) {
                 QDir(stagePath).removeRecursively();
                 return false;
             }
-            const QString body=QString::fromUtf8(descriptor.readAll());
-            if(ext=="cue"||ext=="toc") {
-                const QRegularExpression rx(R"rx(^\s*FILE\s+(?:"([^"]+)"|(\S+))\s*(?:\S+.*)?$)rx",
-                    QRegularExpression::MultilineOption|QRegularExpression::CaseInsensitiveOption);
-                auto matches=rx.globalMatch(body);
-                while(matches.hasNext()) {
-                    const auto m=matches.next();
-                    const QString name=m.captured(1).isEmpty()?m.captured(2):m.captured(1);
-                    const QString dep=QFileInfo(source).dir().filePath(name);
-                    if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
+            files<<absolute;
+            const QFileInfo info(absolute);
+            const QString ext=info.suffix().toLower();
+            if(ext=="ccd") {
+                const QString image=info.dir().filePath(info.completeBaseName()+".img");
+                if(!QFileInfo::exists(image)) {
+                    QDir(stagePath).removeRecursively();
+                    return false;
                 }
-            } else {
-                const QRegularExpression rx(R"rx(^\s*([^#\s][^\r\n]*)\s*$)rx",QRegularExpression::MultilineOption);
-                auto matches=rx.globalMatch(body);
-                while(matches.hasNext()) {
-                    const QString name=matches.next().captured(1).trimmed();
-                    const QString dep=QFileInfo(source).dir().filePath(name);
-                    if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
+                pending<<image;
+                const QString sub=info.dir().filePath(info.completeBaseName()+".sub");
+                if(QFileInfo::exists(sub)) pending<<sub;
+            } else if(ext=="cue"||ext=="toc"||ext=="m3u") {
+                QFile descriptor(absolute);
+                if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) {
+                    QDir(stagePath).removeRecursively();
+                    return false;
+                }
+                const QString body=QString::fromUtf8(descriptor.readAll());
+                if(ext=="cue"||ext=="toc") {
+                    const QRegularExpression rx(R"rx(^\s*FILE\s+(?:"([^"]+)"|(\S+))\s*(?:\S+.*)?$)rx",
+                        QRegularExpression::MultilineOption|QRegularExpression::CaseInsensitiveOption);
+                    auto matches=rx.globalMatch(body);
+                    bool found=false;
+                    while(matches.hasNext()) {
+                        const auto m=matches.next();
+                        const QString name=m.captured(1).isEmpty()?m.captured(2):m.captured(1);
+                        const QString dep=info.dir().filePath(name);
+                        if(!QFileInfo::exists(dep)) {
+                            QDir(stagePath).removeRecursively();
+                            return false;
+                        }
+                        pending<<dep;
+                        found=true;
+                    }
+                    if(!found) {
+                        QDir(stagePath).removeRecursively();
+                        return false;
+                    }
+                } else {
+                    const QRegularExpression rx(R"rx(^\s*([^#\s][^\r\n]*)\s*$)rx",QRegularExpression::MultilineOption);
+                    auto matches=rx.globalMatch(body);
+                    bool found=false;
+                    while(matches.hasNext()) {
+                        const QString name=matches.next().captured(1).trimmed();
+                        const QString dep=info.dir().filePath(name);
+                        if(!QFileInfo::exists(dep)) {
+                            QDir(stagePath).removeRecursively();
+                            return false;
+                        }
+                        pending<<dep;
+                        found=true;
+                    }
+                    if(!found) {
+                        QDir(stagePath).removeRecursively();
+                        return false;
+                    }
                 }
             }
         }
+
         const QDir sourceDir=QFileInfo(source).dir();
         for(const QString &src:files) {
             QString relative=sourceDir.relativeFilePath(src);
