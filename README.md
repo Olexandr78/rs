@@ -14,6 +14,7 @@ RetroStation is a Qt 6 desktop frontend for PlayStation 1 Libretro cores.
 - Native gamepad input: XInput and DirectInput on Windows; Linux joystick devices (`/dev/input/js0`); keyboard controls remain available.
 - Uses Libretro's disk-control callbacks for eject/insert and multi-disc next/previous actions when the selected core exposes them.
 - Saves and restores core save states (`.state`) through the Libretro serialization API, with atomic writes and file-size validation.
+- Pause/resume, fullscreen and PNG screenshots.
 - Core API version is checked before initialization; legacy core options are initialized from their declared defaults.
 - Keyboard mapping:
   - D-pad: arrow keys
@@ -24,6 +25,8 @@ RetroStation is a Qt 6 desktop frontend for PlayStation 1 Libretro cores.
   - Start: Enter
   - Select: Backspace
   - L1 / R1: Q / W
+  - P: pause/resume
+  - F11: toggle fullscreen
   - Escape: eject the running game
 - Configures system/BIOS and save directories through Libretro environment callbacks.
 - Creates 128 KiB PlayStation memory-card images and can use a selected `.mc`, `.mcr` or `.srm` file as the game's save RAM file.
