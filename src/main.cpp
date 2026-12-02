@@ -207,7 +207,7 @@ public:
             {"Настройки", "⚙", {"Все настройки и пути", "Выбрать ядро PS1", "Выбрать папку BIOS", "Папка игр", "Карта памяти (.mc)", "Создать карту памяти", "Полноэкранный режим"}, {"settings", "core", "bios", "games-folder", "memory-card", "create-card", "fullscreen"}},
             {"Фото", "▧", {"Открыть скриншоты", "Сделать снимок экрана"}, {"screenshots", "screenshot"}},
             {"Музыка", "♫", {"Устройство вывода звука"}, {"audio-info"}},
-            {"Видео", "▣", {"Полноэкранный режим", "Вернуться в меню (не закрывая игру)"}, {"fullscreen", "home"}},
+            {"Видео", "▣", {"Полноэкранный режим", "Показать / скрыть HUD (F3)", "Вернуться в меню (не закрывая игру)"}, {"fullscreen", "hud", "home"}},
             {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Вернуться в игру", "Настройка клавиатуры и геймпада", "Запустить игру PS2", "Запустить диск PS2 (E:)", "АвтоНастройка PS2", "АвтоНастройка PS1 (ядро + BIOS)", "Папка игр PS2", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library-dialog", "saved", "physical", "resume", "input-settings", "launch-ps2", "launch-ps2-disc", "auto-setup", "ps1-auto-setup", "ps2-folder", "save-state", "load-state", "pause", "copy-game"}},
             {"Недавние", "◷", {"Открыть недавно запущенную игру", "Библиотека игр"}, {"recent-game", "library-dialog"}},
             {"Сеть", "◎", {"Открыть папку RetroStation", "Показать карту папок"}, {"open-root", "settings"}}
@@ -403,6 +403,13 @@ public:
 
 #endif
 
+    static int16_t applyAnalogDeadzone(int value, int deadzone = 5000) {
+        const int magnitude = qAbs(value);
+        if (magnitude <= deadzone) return 0;
+        const double normalized = double(magnitude - deadzone) * 32767.0 / double(32767 - deadzone);
+        return int16_t(qBound(-32767, (value < 0 ? -1 : 1) * int(normalized), 32767));
+    }
+
     void pollGamepad() {
 #ifdef Q_OS_WIN
         gamepadButtons_.clear();
@@ -419,10 +426,10 @@ public:
                 if(FAILED(hr)) { directJoystick_->Acquire(); directJoystick_->Poll(); }
                 DIJOYSTATE2 js{};
                 if(SUCCEEDED(directJoystick_->GetDeviceState(sizeof(js),&js))) {
-                    analogLeftX_=qBound(-32767,int(js.lX)-32767,32767);
-                    analogLeftY_=qBound(-32767,int(js.lY)-32767,32767);
-                    analogRightX_=qBound(-32767,int(js.lRx)-32767,32767);
-                    analogRightY_=qBound(-32767,int(js.lRy)-32767,32767);
+                    analogLeftX_=applyAnalogDeadzone(qBound(-32767,int(js.lX)-32767,32767));
+                    analogLeftY_=applyAnalogDeadzone(qBound(-32767,int(js.lY)-32767,32767));
+                    analogRightX_=applyAnalogDeadzone(qBound(-32767,int(js.lRx)-32767,32767));
+                    analogRightY_=applyAnalogDeadzone(qBound(-32767,int(js.lRy)-32767,32767));
                     const BYTE map[]={RETRO_DEVICE_ID_JOYPAD_B,RETRO_DEVICE_ID_JOYPAD_A,
                         RETRO_DEVICE_ID_JOYPAD_Y,RETRO_DEVICE_ID_JOYPAD_X,RETRO_DEVICE_ID_JOYPAD_L,
                         RETRO_DEVICE_ID_JOYPAD_R,RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_START,
@@ -445,10 +452,10 @@ public:
             }
             return;
         }
-        analogLeftX_=state.Gamepad.sThumbLX;
-        analogLeftY_=qint16(-state.Gamepad.sThumbLY);
-        analogRightX_=state.Gamepad.sThumbRX;
-        analogRightY_=qint16(-state.Gamepad.sThumbRY);
+        analogLeftX_=applyAnalogDeadzone(state.Gamepad.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+        analogLeftY_=applyAnalogDeadzone(-int(state.Gamepad.sThumbLY), XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+        analogRightX_=applyAnalogDeadzone(state.Gamepad.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
+        analogRightY_=applyAnalogDeadzone(-int(state.Gamepad.sThumbRY), XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
         const WORD b=state.Gamepad.wButtons;
         const std::pair<WORD,unsigned> map[]={{XINPUT_GAMEPAD_DPAD_UP,RETRO_DEVICE_ID_JOYPAD_UP},{XINPUT_GAMEPAD_DPAD_DOWN,RETRO_DEVICE_ID_JOYPAD_DOWN},{XINPUT_GAMEPAD_DPAD_LEFT,RETRO_DEVICE_ID_JOYPAD_LEFT},{XINPUT_GAMEPAD_DPAD_RIGHT,RETRO_DEVICE_ID_JOYPAD_RIGHT},{XINPUT_GAMEPAD_A,RETRO_DEVICE_ID_JOYPAD_B},{XINPUT_GAMEPAD_B,RETRO_DEVICE_ID_JOYPAD_A},{XINPUT_GAMEPAD_X,RETRO_DEVICE_ID_JOYPAD_Y},{XINPUT_GAMEPAD_Y,RETRO_DEVICE_ID_JOYPAD_X},{XINPUT_GAMEPAD_START,RETRO_DEVICE_ID_JOYPAD_START},{XINPUT_GAMEPAD_BACK,RETRO_DEVICE_ID_JOYPAD_SELECT},{XINPUT_GAMEPAD_LEFT_SHOULDER,RETRO_DEVICE_ID_JOYPAD_L},{XINPUT_GAMEPAD_RIGHT_SHOULDER,RETRO_DEVICE_ID_JOYPAD_R},{XINPUT_GAMEPAD_LEFT_THUMB,RETRO_DEVICE_ID_JOYPAD_L3},{XINPUT_GAMEPAD_RIGHT_THUMB,RETRO_DEVICE_ID_JOYPAD_R3}};
         for(const auto &m:map) if(b&m.first) gamepadButtons_.insert(m.second);
@@ -468,10 +475,10 @@ public:
                 const unsigned map[]={RETRO_DEVICE_ID_JOYPAD_B,RETRO_DEVICE_ID_JOYPAD_A,RETRO_DEVICE_ID_JOYPAD_Y,RETRO_DEVICE_ID_JOYPAD_X,RETRO_DEVICE_ID_JOYPAD_L,RETRO_DEVICE_ID_JOYPAD_R,RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_START,RETRO_DEVICE_ID_JOYPAD_L3,RETRO_DEVICE_ID_JOYPAD_R3};
                 if(e.number<sizeof(map)/sizeof(map[0])) { if(e.value) gamepadButtons_.insert(map[e.number]); else gamepadButtons_.remove(map[e.number]); }
             } else if(type==JS_EVENT_AXIS) {
-                if(e.number==0) analogLeftX_=e.value;
-                else if(e.number==1) analogLeftY_=e.value;
-                else if(e.number==2) analogRightX_=e.value;
-                else if(e.number==3) analogRightY_=e.value;
+                if(e.number==0) analogLeftX_=applyAnalogDeadzone(e.value);
+                else if(e.number==1) analogLeftY_=applyAnalogDeadzone(e.value);
+                else if(e.number==2) analogRightX_=applyAnalogDeadzone(e.value);
+                else if(e.number==3) analogRightY_=applyAnalogDeadzone(e.value);
                 else if(e.number==4) { if(e.value>16000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_L2); else gamepadButtons_.remove(RETRO_DEVICE_ID_JOYPAD_L2); }
                 else if(e.number==5) { if(e.value>16000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_R2); else gamepadButtons_.remove(RETRO_DEVICE_ID_JOYPAD_R2); }
                 const unsigned negative=(e.number==0)?RETRO_DEVICE_ID_JOYPAD_LEFT:(e.number==1?RETRO_DEVICE_ID_JOYPAD_UP:RETRO_DEVICE_ID_JOYPAD_LEFT);
@@ -784,6 +791,7 @@ private:
         else if (action == "pause") togglePause();
         else if (action == "copy-game") saveCurrentGameToComputer();
         else if (action == "fullscreen") toggleFullscreen();
+        else if (action == "hud") surface_->toggleHud();
         else if (action == "settings") showSettingsDialog();
         else if (action == "open-root") openFolder(appData());
         else if (action == "screenshots") openFolder(folderPath("Screenshots"));
