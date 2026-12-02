@@ -264,6 +264,14 @@ public:
                 const unsigned negative=(e.number==0)?RETRO_DEVICE_ID_JOYPAD_LEFT:(e.number==1?RETRO_DEVICE_ID_JOYPAD_UP:RETRO_DEVICE_ID_JOYPAD_LEFT);
                 const unsigned positive=(e.number==0)?RETRO_DEVICE_ID_JOYPAD_RIGHT:(e.number==1?RETRO_DEVICE_ID_JOYPAD_DOWN:RETRO_DEVICE_ID_JOYPAD_RIGHT);
                 if(e.number<2) { if(e.value < -16000) gamepadButtons_.insert(negative); else gamepadButtons_.remove(negative); if(e.value>16000) gamepadButtons_.insert(positive); else gamepadButtons_.remove(positive); }
+                if(e.number==6) {
+                    if(e.value < -16000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_LEFT); else gamepadButtons_.remove(RETRO_DEVICE_ID_JOYPAD_LEFT);
+                    if(e.value > 16000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_RIGHT); else gamepadButtons_.remove(RETRO_DEVICE_ID_JOYPAD_RIGHT);
+                }
+                if(e.number==7) {
+                    if(e.value < -16000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_UP); else gamepadButtons_.remove(RETRO_DEVICE_ID_JOYPAD_UP);
+                    if(e.value > 16000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_DOWN); else gamepadButtons_.remove(RETRO_DEVICE_ID_JOYPAD_DOWN);
+                }
             }
         }
 #endif
