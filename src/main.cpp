@@ -84,6 +84,8 @@ public:
         update();
     }
 
+    QImage currentFrame() const { return frame_; }
+
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
@@ -355,6 +357,7 @@ private:
     QIODevice *audioDevice_ = nullptr;
     bool coreInitialized_ = false;
     bool gameLoaded_ = false;
+    bool paused_ = false;
     QString corePath_;
     QString gamePath_;
     QString cardPath_;
@@ -421,6 +424,8 @@ private:
         saved->addAction("Open saved games folder", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(savedGamesRoot_)); });
         auto *system = menuBar()->addMenu("&System");
         system->addAction("Select BIOS folder…", this, [this] { selectBios(); });
+        system->addAction("Pause / Resume", this, [this] { togglePause(); });
+        system->addAction("Screenshot…", this, [this] { takeScreenshot(); });
         system->addAction("Reset game", this, [this] {
             if (gameLoaded_ && coreReset_) coreReset_();
         });
@@ -946,6 +951,7 @@ private:
             return false;
         }
         gameLoaded_ = true;
+        paused_ = false;
         gamePath_ = path;
         coreGetAvInfo_(&avInfo_);
         if (!(avInfo_.timing.fps > 1.0 && avInfo_.timing.fps < 1000.0))
@@ -1041,8 +1047,25 @@ private:
         if(changed&&inserted) statusBar()->showMessage(QString("Disc %1 of %2").arg(next+1).arg(count),5000);
     }
 
+    void togglePause() {
+        if(!gameLoaded_) return;
+        paused_=!paused_;
+        if(paused_) frameTimer_.stop(); else frameTimer_.start();
+        statusBar()->showMessage(paused_?"Emulation paused":"Emulation resumed",3000);
+    }
+
+    void takeScreenshot() {
+        const QImage frame=surface_->currentFrame();
+        if(frame.isNull()) { statusBar()->showMessage("No frame to capture",3000); return; }
+        const QString path=QFileDialog::getSaveFileName(this,"Save screenshot",appData()+"/screenshot.png","PNG image (*.png)");
+        if(path.isEmpty()) return;
+        if(!frame.save(path,"PNG")) QMessageBox::critical(this,"Screenshot","Could not save the screenshot.");
+        else statusBar()->showMessage("Screenshot saved: "+QFileInfo(path).fileName(),4000);
+    }
+
     void stopGame() {
         frameTimer_.stop();
+        paused_=false;
         if (gameLoaded_ && coreUnloadGame_) coreUnloadGame_();
         gameLoaded_ = false;
         if (audioSink_) {
