@@ -858,7 +858,9 @@ private:
     QString defaultStatePath() const {
         const QString folder=appData()+"/states";
         QDir().mkpath(folder);
-        const QString name=QFileInfo(gamePath_).completeBaseName().isEmpty()?"game":QFileInfo(gamePath_).completeBaseName();
+        QString name=QFileInfo(gamePath_).completeBaseName();
+        name.replace(QRegularExpression("[^A-Za-z0-9._-]"),"_");
+        if(name.isEmpty()) name="game";
         return QDir(folder).filePath(name+".state");
     }
 
