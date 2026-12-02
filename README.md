@@ -1,6 +1,6 @@
 # RetroStation
 
-RetroStation is a Qt 6 desktop frontend for PlayStation 1 Libretro cores. It includes a game library, memory-card handling, save states, gamepad input and a Debian Live USB build.
+RetroStation is a Qt 6 frontend for PlayStation 1 and PlayStation 2. PS1 uses Libretro/Beetle PSX; PS2 launches the official PCSX2 emulator as a separate process. It includes a game library, memory-card handling, save states, gamepad input and a Debian Live USB build.
 
 ## Implemented
 
@@ -18,7 +18,12 @@ RetroStation is a Qt 6 desktop frontend for PlayStation 1 Libretro cores. It inc
 - Supports XInput and DirectInput gamepads on Windows, Linux joystick devices (/dev/input/js0), digital controls and both analog sticks.
 - Includes keyboard controls, pause/resume, fullscreen and PNG screenshots.
 - Remembers core, BIOS directory, library folder and memory-card selection using QSettings.
+- Adds a PS2 launcher backed by PCSX2, with a one-click AutoSetup that downloads the official latest stable release and prepares portable folders.
 - Builds Windows/Linux desktop artifacts and a bootable Debian Live ISO through GitHub Actions.
+
+## PlayStation 2 and AutoSetup
+
+Choose **PlayStation 2 → АвтоНастройка** (or the matching XMB item). The setup downloads the latest stable PCSX2 release from the official PCSX2 GitHub project, extracts it into `~/RetroStation/PS2/PCSX2` (Windows: `%USERPROFILE%\\RetroStation\\PS2\\PCSX2`), and creates portable `inis` and `bios` folders. PS2 images belong in `RetroStation/PS2/Games`. Use **PlayStation 2 → Запустить образ PS2** to launch ISO, CHD, CSO, ZSO or ELF files in PCSX2 fullscreen. A real PS2 BIOS dump from a console you own is required; AutoSetup deliberately does not download copyrighted BIOS files. Put `.bin` BIOS files in `RetroStation/PS2/PCSX2/bios`. On Windows, the official PCSX2 build requires the x64 Microsoft Visual C++ runtime.
 
 ## Keyboard controls
 

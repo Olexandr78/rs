@@ -151,7 +151,7 @@ public:
             {"Фото", "▧", {"Открыть скриншоты", "Сделать снимок экрана"}, {"screenshots", "screenshot"}},
             {"Музыка", "♫", {"Устройство вывода звука"}, {"audio-info"}},
             {"Видео", "▣", {"Полноэкранный режим", "Вернуться в меню"}, {"fullscreen", "home"}},
-            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library", "saved", "physical", "save-state", "load-state", "pause", "copy-game"}},
+            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Запустить игру PS2", "АвтоНастройка PS2", "Папка игр PS2", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library", "saved", "physical", "launch-ps2", "auto-setup", "ps2-folder", "save-state", "load-state", "pause", "copy-game"}},
             {"Сеть", "◎", {"Открыть папку RetroStation", "Показать карту папок"}, {"open-root", "settings"}}
         };
         for (int i = 0; i < categories_.size(); ++i) {
@@ -543,6 +543,7 @@ private:
     QString savedGamesRoot_;
     bool startFullscreen_ = false;
     QProcess *discDumpProcess_ = nullptr;
+    QProcess *setupProcess_ = nullptr;
     QSet<unsigned> gamepadButtons_;
     int16_t analogLeftX_=0, analogLeftY_=0, analogRightX_=0, analogRightY_=0;
 #ifdef Q_OS_WIN
@@ -595,6 +596,11 @@ private:
         disc->addAction("Eject / insert disc",this,[this]{toggleDiscTray();});
         disc->addAction("Previous disc",this,[this]{changeDisc(-1);});
         disc->addAction("Next disc",this,[this]{changeDisc(1);});
+        auto *ps2 = menuBar()->addMenu("&PlayStation 2");
+        ps2->addAction("Запустить образ PS2…", this, [this] { selectPs2Game(); });
+        ps2->addAction("АвтоНастройка — скачать и настроить PCSX2", this, [this] { autoSetupPs2(); });
+        ps2->addAction("Открыть папку PS2", this, [this] { openFolder(folderPath("PS2/Games")); });
+        ps2->addAction("Открыть папку BIOS PS2", this, [this] { openFolder(ps2BiosPath()); });
         auto *saved = menuBar()->addMenu("&Saved Games");
         saved->addAction("Save current game to computer…", this, [this] { saveCurrentGameToComputer(); });
         saved->addAction("Refresh saved games", this, [this] { scanSavedGames(); });
@@ -658,6 +664,9 @@ private:
         else if (action == "library") selectGameFromFolder(libraryRoot_, "Библиотека игр");
         else if (action == "saved") selectGameFromFolder(savedGamesRoot_, "Сохранённые игры");
         else if (action == "physical") openPhysicalDisc();
+        else if (action == "launch-ps2") selectPs2Game();
+        else if (action == "auto-setup") autoSetupPs2();
+        else if (action == "ps2-folder") openFolder(folderPath("PS2/Games"));
         else if (action == "core") selectCore();
         else if (action == "bios") selectBios();
         else if (action == "games-folder") addGamesFolder();
@@ -690,6 +699,106 @@ private:
             if (QFileInfo::exists(cue)) launchPath = cue;
         }
         startGame(launchPath);
+    }
+
+    QString ps2RootPath() const { return folderPath("PS2"); }
+    QString ps2EmulatorPath() const {
+#ifdef Q_OS_WIN
+        const QStringList candidates = {QDir(ps2RootPath()+"/PCSX2").filePath("pcsx2-qt.exe")};
+#else
+        const QStringList candidates = {QDir(ps2RootPath()+"/PCSX2").filePath("pcsx2.AppImage")};
+#endif
+        for (const QString &candidate : candidates) if (QFileInfo::exists(candidate)) return candidate;
+        return {};
+    }
+    QString ps2BiosPath() const { return QDir(ps2RootPath()+"/PCSX2").filePath("bios"); }
+
+    void selectPs2Game() {
+        const QString path = QFileDialog::getOpenFileName(this, "Выбрать игру PlayStation 2",
+            folderPath("PS2/Games"),
+            "Образы PlayStation 2 (*.iso *.chd *.cso *.zso *.elf);;Все файлы (*)");
+        if (path.isEmpty()) return;
+        const QString emulator = ps2EmulatorPath();
+        if (emulator.isEmpty()) {
+            const auto answer = QMessageBox::question(this, "PCSX2 не установлен",
+                "Эмулятор PS2 ещё не установлен. Запустить «АвтоНастройку», чтобы скачать PCSX2?",
+                QMessageBox::Yes | QMessageBox::No);
+            if (answer == QMessageBox::Yes) autoSetupPs2();
+            return;
+        }
+        QDir().mkpath(ps2BiosPath());
+        bool biosFound = false;
+        QDirIterator it(ps2BiosPath(), {"*.bin", "*.BIN"}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) { it.next(); biosFound = true; break; }
+        if (!biosFound) {
+            QMessageBox::warning(this, "Нужен BIOS PS2",
+                "PCSX2 скачан, но для запуска нужен BIOS, снятый с твоей собственной PlayStation 2.\n\n"
+                "Положи BIOS-файл .bin в:\n" + QDir::toNativeSeparators(ps2BiosPath()) +
+                "\n\nЗатем запусти игру ещё раз. АвтоНастройка не скачивает чужой BIOS.");
+            openFolder(ps2BiosPath());
+            return;
+        }
+        QStringList args;
+        args << "-fullscreen" << path;
+        if (!QProcess::startDetached(emulator, args, QFileInfo(emulator).absolutePath())) {
+            QMessageBox::critical(this, "PCSX2", "Не удалось запустить PCSX2. Проверь установку и Visual C++ Runtime.");
+            return;
+        }
+        statusBar()->showMessage("Запущен PCSX2: " + QFileInfo(path).fileName(), 5000);
+    }
+
+    void autoSetupPs2() {
+        if (setupProcess_ && setupProcess_->state() != QProcess::NotRunning) {
+            QMessageBox::information(this, "АвтоНастройка", "Настройка PCSX2 уже выполняется.");
+            return;
+        }
+        const QString toolsDir = QDir(QCoreApplication::applicationDirPath()).filePath("tools");
+#ifdef Q_OS_WIN
+        const QString script = QDir(toolsDir).filePath("setup-pcsx2.ps1");
+        const QString program = "powershell.exe";
+        QStringList args = {"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+                            "-InstallDir", QDir(ps2RootPath()).filePath("PCSX2")};
+#else
+        const QString script = QDir(toolsDir).filePath("setup-pcsx2.sh");
+        const QString program = "bash";
+        QStringList args = {script, QDir(ps2RootPath()).filePath("PCSX2")};
+#endif
+        if (!QFileInfo::exists(script)) {
+            QMessageBox::critical(this, "АвтоНастройка", "Не найден установочный сценарий:\n" + script +
+                "\nПереустанови/распакуй RetroStation вместе с папкой tools.");
+            return;
+        }
+        QDir().mkpath(ps2RootPath()+"/Games");
+        QDir().mkpath(ps2BiosPath());
+        setupProcess_ = new QProcess(this);
+        setupProcess_->setProcessChannelMode(QProcess::MergedChannels);
+        connect(setupProcess_, &QProcess::readyRead, this, [this] {
+            const QString output = QString::fromLocal8Bit(setupProcess_->readAll()).trimmed();
+            if (!output.isEmpty()) statusBar()->showMessage("АвтоНастройка: " + output.left(180), 10000);
+        });
+        connect(setupProcess_, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int code, QProcess::ExitStatus exitStatus) {
+                const QString log = QString::fromLocal8Bit(setupProcess_->readAll()).trimmed();
+                setupProcess_->deleteLater(); setupProcess_ = nullptr;
+                if (code == 0 && exitStatus == QProcess::NormalExit && !ps2EmulatorPath().isEmpty()) {
+                    QMessageBox::information(this, "АвтоНастройка завершена",
+                        "PCSX2 скачан и подготовлен. Созданы папки для игр и BIOS.\n\n"
+                        "Осталось положить собственный BIOS PS2 (.bin) сюда:\n" +
+                        QDir::toNativeSeparators(ps2BiosPath()) +
+                        "\n\nИгры PS2 храни в:\n" + QDir::toNativeSeparators(folderPath("PS2/Games")));
+                    statusBar()->showMessage("PCSX2 готов; ожидается BIOS PS2", 8000);
+                } else {
+                    QMessageBox::critical(this, "Ошибка АвтоНастройки",
+                        "Не удалось завершить установку PCSX2.\n\n" + log.left(5000));
+                }
+            });
+        setupProcess_->start(program, args);
+        if (!setupProcess_->waitForStarted(5000)) {
+            setupProcess_->deleteLater(); setupProcess_ = nullptr;
+            QMessageBox::critical(this, "АвтоНастройка", "Не удалось запустить установочный сценарий.");
+            return;
+        }
+        statusBar()->showMessage("АвтоНастройка: скачивание PCSX2…");
     }
 
     void toggleFullscreen() { if (isFullScreen()) showNormal(); else showFullScreen(); }
