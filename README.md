@@ -18,7 +18,7 @@ RetroStation is a Qt 6 frontend for PlayStation 1 and PlayStation 2. PS1 uses Li
 - Supports XInput and DirectInput gamepads on Windows, Linux joystick devices (/dev/input/js0), digital controls and both analog sticks.
 - Includes keyboard controls, pause/resume, fullscreen and PNG screenshots.
 - Adds a searchable game-library browser and a persistent 12-entry recent-games list for one-click relaunch.
-- Adds an in-game performance HUD showing the active title, rendered resolution and measured video callback FPS; toggle it with F3.
+- Adds an in-game performance HUD showing the active title, rendered resolution and measured video callback FPS; toggle it with F3. F5/F8 save and restore a per-game quick slot without opening a file dialog.
 - Includes a real non-interactive Qt startup smoke test used by the Live ISO hook and Linux CI.
 - Remembers core, BIOS directory, library folder and memory-card selection using QSettings.
 - Adds a PS2 launcher backed by PCSX2, with a one-click AutoSetup that downloads the official latest stable release and prepares portable folders.
@@ -41,6 +41,8 @@ Choose **PlayStation 2 → АвтоНастройка** (or the matching XMB ite
 | L3 / R3 | 3 / 4 |
 | Pause / resume | P |
 | Fullscreen | F11 |\n| Performance HUD | F3 |
+| Quick save current game | F5 |
+| Quick load current game | F8 |
 | Eject game | Escape |
 
 ## Build desktop app
