@@ -1181,6 +1181,7 @@ int main(int argc, char *argv[]) {
     QCoreApplication::setOrganizationName("Olexandr78");
     QCoreApplication::setApplicationName("RetroStation");
     RetroStationWindow window;
-    window.show();
+    if(qEnvironmentVariableIsSet("RETROSTATION_LIVE")) window.showFullScreen();
+    else window.show();
     return app.exec();
 }

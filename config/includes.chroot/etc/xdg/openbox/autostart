@@ -1,2 +1,2 @@
 #!/bin/sh
-/usr/local/bin/retrostation
+RETROSTATION_LIVE=1 /usr/local/bin/retrostation
