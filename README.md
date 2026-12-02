@@ -17,6 +17,9 @@ RetroStation is a Qt 6 frontend for PlayStation 1 and PlayStation 2. PS1 uses Li
 - Creates 128 KiB .mc memory cards and bridges a selected .mc, .mcr or .srm card to the core's per-game .srm file. Card updates use atomic replacement.
 - Supports XInput and DirectInput gamepads on Windows, Linux joystick devices (/dev/input/js0), digital controls and both analog sticks.
 - Includes keyboard controls, pause/resume, fullscreen and PNG screenshots.
+- Adds a searchable game-library browser and a persistent 12-entry recent-games list for one-click relaunch.
+- Adds an in-game performance HUD showing the active title, rendered resolution and measured video callback FPS; toggle it with F3.
+- Includes a real non-interactive Qt startup smoke test used by the Live ISO hook and Linux CI.
 - Remembers core, BIOS directory, library folder and memory-card selection using QSettings.
 - Adds a PS2 launcher backed by PCSX2, with a one-click AutoSetup that downloads the official latest stable release and prepares portable folders.
 - Builds Windows/Linux desktop artifacts and a bootable Debian Live ISO through GitHub Actions.
@@ -37,7 +40,7 @@ Choose **PlayStation 2 → АвтоНастройка** (or the matching XMB ite
 | L2 / R2 | 1 / 2 |
 | L3 / R3 | 3 / 4 |
 | Pause / resume | P |
-| Fullscreen | F11 |
+| Fullscreen | F11 |\n| Performance HUD | F3 |
 | Eject game | Escape |
 
 ## Build desktop app
@@ -69,7 +72,7 @@ On Windows, raw reading is handled by the native Windows CD-ROM API; no external
 
 ## Bootable USB and persistence
 
-The **Build bootable RetroStation ISO** workflow publishes a Debian Live hybrid ISO with RetroStation, the Beetle PSX core and cdrdao. It boots without installing an operating system.
+The dedicated **RetroStation ISO Builder** workflow publishes a Debian Live hybrid ISO with RetroStation, the Beetle PSX core and cdrdao. It boots without installing an operating system.
 
 To keep memory cards, save states and copied games after shutdown, create a writable USB persistence partition labelled persistence and place a file named persistence.conf at its root containing:
 

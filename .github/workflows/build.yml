@@ -38,6 +38,11 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release --parallel
+      - name: Smoke test Linux application startup
+        if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ./build/retrostation --smoke-test
 
       - name: Package Windows application
         if: runner.os == 'Windows'
