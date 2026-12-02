@@ -29,6 +29,8 @@ RetroStation is a Qt 6 desktop frontend for PlayStation 1 Libretro cores. It inc
 | Square / Triangle | A / S |
 | Start / Select | Enter / Backspace |
 | L1 / R1 | Q / W |
+| L2 / R2 | 1 / 2 |
+| L3 / R3 | 3 / 4 |
 | Pause / resume | P |
 | Fullscreen | F11 |
 | Eject game | Escape |
