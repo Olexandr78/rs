@@ -33,6 +33,7 @@
 #include <QUrl>
 #include <QEvent>
 #include <QHash>
+#include <QSaveFile>
 #ifdef Q_OS_WIN
 #ifndef _AMD64_
 #define _AMD64_
@@ -380,6 +381,9 @@ private:
     decltype(&retro_get_system_av_info) coreGetAvInfo_ = nullptr;
     decltype(&retro_set_controller_port_device) coreSetController_ = nullptr;
     decltype(&retro_reset) coreReset_ = nullptr;
+    decltype(&retro_serialize_size) coreSerializeSize_ = nullptr;
+    decltype(&retro_serialize) coreSerialize_ = nullptr;
+    decltype(&retro_unserialize) coreUnserialize_ = nullptr;
 
     void buildMenus() {
         auto *file = menuBar()->addMenu("&File");
@@ -399,6 +403,9 @@ private:
         library->addAction("Rescan library", this, [this] { scanLibrary(); });
         library->addAction("Open library folder", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(libraryRoot_)); });
         library->addAction("Show save files", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromUtf8(g_savePath))); });
+        auto *states=menuBar()->addMenu("&Save States");
+        states->addAction("Save state…",this,[this]{saveState();});
+        states->addAction("Load state…",this,[this]{loadState();});
         auto *disc = menuBar()->addMenu("&Disc");
         disc->addAction("Eject / insert disc",this,[this]{toggleDiscTray();});
         disc->addAction("Previous disc",this,[this]{changeDisc(-1);});
@@ -656,6 +663,9 @@ private:
         coreGetAvInfo_ = nullptr;
         coreSetController_ = nullptr;
         coreReset_ = nullptr;
+        coreSerializeSize_ = nullptr;
+        coreSerialize_ = nullptr;
+        coreUnserialize_ = nullptr;
         diskControl_ = {};
         diskControlAvailable_ = false;
     }
@@ -678,7 +688,10 @@ private:
             resolve(coreRun_, "retro_run") &&
             resolve(coreGetAvInfo_, "retro_get_system_av_info") &&
             resolve(coreSetController_, "retro_set_controller_port_device") &&
-            resolve(coreReset_, "retro_reset");
+            resolve(coreReset_, "retro_reset") &&
+            resolve(coreSerializeSize_, "retro_serialize_size") &&
+            resolve(coreSerialize_, "retro_serialize") &&
+            resolve(coreUnserialize_, "retro_unserialize");
         SetEnvironment setEnvironment = nullptr;
         SetVideo setVideo = nullptr;
         SetAudio setAudio = nullptr;
@@ -840,6 +853,43 @@ private:
         audioSink_ = new QAudioSink(device, format, this);
         audioSink_->setBufferSize(format.sampleRate() * 4 / 2);
         audioDevice_ = audioSink_->start();
+    }
+
+    QString defaultStatePath() const {
+        const QString folder=appData()+"/states";
+        QDir().mkpath(folder);
+        const QString name=QFileInfo(gamePath_).completeBaseName().isEmpty()?"game":QFileInfo(gamePath_).completeBaseName();
+        return QDir(folder).filePath(name+".state");
+    }
+
+    void saveState() {
+        if(!gameLoaded_||!coreSerializeSize_||!coreSerialize_) { statusBar()->showMessage("No running game or save-state support",4000); return; }
+        const size_t size=coreSerializeSize_();
+        if(size==0||size>256u*1024u*1024u) { QMessageBox::warning(this,"Save state","The core returned an invalid state size."); return; }
+        const QString path=QFileDialog::getSaveFileName(this,"Save emulator state",defaultStatePath(),"PlayStation save state (*.state)");
+        if(path.isEmpty()) return;
+        QByteArray data(qsizetype(size),char(0));
+        if(!coreSerialize_(data.data(),size)) { QMessageBox::critical(this,"Save state","The core could not serialize the current state."); return; }
+        QSaveFile file(path);
+        if(!file.open(QIODevice::WriteOnly)||file.write(data)!=data.size()||!file.commit()) {
+            QMessageBox::critical(this,"Save state","Could not write the state file."); return;
+        }
+        statusBar()->showMessage("State saved: "+QFileInfo(path).fileName(),5000);
+    }
+
+    void loadState() {
+        if(!gameLoaded_||!coreUnserialize_) { statusBar()->showMessage("No running game or save-state support",4000); return; }
+        const QString path=QFileDialog::getOpenFileName(this,"Load emulator state",QFileInfo(defaultStatePath()).absolutePath(),"PlayStation save state (*.state);;All files (*)");
+        if(path.isEmpty()) return;
+        QFile file(path);
+        if(!file.open(QIODevice::ReadOnly)||file.size()<=0||file.size()>256ll*1024ll*1024ll) {
+            QMessageBox::critical(this,"Load state","The state file is unreadable or too large."); return;
+        }
+        const QByteArray data=file.readAll();
+        if(!coreUnserialize_(data.constData(),size_t(data.size()))) {
+            QMessageBox::critical(this,"Load state","The loaded core rejected this state file. It may belong to another core or game."); return;
+        }
+        statusBar()->showMessage("State loaded: "+QFileInfo(path).fileName(),5000);
     }
 
     void toggleDiscTray() {
