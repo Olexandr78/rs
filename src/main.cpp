@@ -788,6 +788,11 @@ private:
         if(tocPath.isEmpty()) return;
         if(!tocPath.endsWith(".toc",Qt::CaseInsensitive)) tocPath+=".toc";
         const QString folder=QFileInfo(tocPath).absolutePath();
+        const QString relativeFolder=QDir(savedGamesRoot_).relativeFilePath(folder);
+        if(relativeFolder==".."||relativeFolder.startsWith("../")||relativeFolder.startsWith("..\\")) {
+            QMessageBox::warning(this,"Saved Games","Choose a destination inside the Saved Games folder.");
+            return;
+        }
         const QString binPath=QDir(folder).filePath(QFileInfo(tocPath).completeBaseName()+".bin");
         QDir().mkpath(folder);
         stopGame();
