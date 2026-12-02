@@ -755,13 +755,18 @@ private:
             QMessageBox::warning(this,"Save game to computer","The original game image is no longer available.");
             return;
         }
-        const QString folder=QDir(savedGamesRoot_).filePath(QFileInfo(gamePath_).completeBaseName());
-        if(!importDiscSet(gamePath_,folder)) {
+        QString source=gamePath_;
+        if(QFileInfo(source).suffix().compare("bin",Qt::CaseInsensitive)==0) {
+            const QString cue=QFileInfo(source).dir().filePath(QFileInfo(source).completeBaseName()+".cue");
+            if(QFileInfo::exists(cue)) source=cue;
+        }
+        const QString folder=QDir(savedGamesRoot_).filePath(QFileInfo(source).completeBaseName());
+        if(!importDiscSet(source,folder)) {
             QMessageBox::critical(this,"Copy failed","Could not copy the game image and its referenced tracks.");
             return;
         }
         scanSavedGames();
-        statusBar()->showMessage("Game copied into Saved Games: "+QFileInfo(gamePath_).completeBaseName(),6000);
+        statusBar()->showMessage("Game copied into Saved Games: "+QFileInfo(source).completeBaseName(),6000);
     }
 
     bool coreReady() const { return coreInitialized_ && core_.isLoaded(); }
@@ -923,12 +928,17 @@ private:
         const QString path = QFileDialog::getOpenFileName(this, "Open PlayStation game image", {},
             "PlayStation images (*.cue *.bin *.iso *.chd *.pbp *.ccd *.toc *.m3u);;All files (*)");
         if (path.isEmpty()) return;
+        QString launchPath=path;
+        if(QFileInfo(path).suffix().compare("bin",Qt::CaseInsensitive)==0) {
+            const QString cue=QFileInfo(path).dir().filePath(QFileInfo(path).completeBaseName()+".cue");
+            if(QFileInfo::exists(cue)) launchPath=cue;
+        }
         if (!core_.isLoaded()) {
             QMessageBox::information(this, "Select core first",
                                      "Select a compatible Libretro PlayStation core before opening a game.");
             return;
         }
-        startGame(path);
+        startGame(launchPath);
     }
 
     bool prepareCardForGame(const QString &gamePath) {
