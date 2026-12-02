@@ -543,6 +543,93 @@ private:
         }
     }
 
+    bool importDiscSet(const QString &source,const QString &folder) {
+        QDir().mkpath(folder);
+        QStringList files{source};
+        const QString ext=QFileInfo(source).suffix().toLower();
+        if(ext=="cue"||ext=="toc"||ext=="m3u") {
+            QFile descriptor(source);
+            if(!descriptor.open(QIODevice::ReadOnly|QIODevice::Text)) return false;
+            const QString body=QString::fromUtf8(descriptor.readAll());
+            if(ext=="cue"||ext=="toc") {
+                const QRegularExpression rx(R"rx(^\s*FILE\s+(?:"([^"]+)"|(\S+))\s*(?:\S+.*)?$)rx",
+                    QRegularExpression::MultilineOption|QRegularExpression::CaseInsensitiveOption);
+                auto matches=rx.globalMatch(body);
+                while(matches.hasNext()) {
+                    const auto m=matches.next();
+                    const QString name=m.captured(1).isEmpty()?m.captured(2):m.captured(1);
+                    const QString dep=QFileInfo(source).dir().filePath(name);
+                    if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
+                }
+            } else {
+                const QRegularExpression rx(R"rx(^\s*([^#\s][^\r\n]*)\s*$)rx",QRegularExpression::MultilineOption);
+                auto matches=rx.globalMatch(body);
+                while(matches.hasNext()) {
+                    const QString name=matches.next().captured(1).trimmed();
+                    const QString dep=QFileInfo(source).dir().filePath(name);
+                    if(QFileInfo::exists(dep)&&!files.contains(dep)) files<<dep;
+                }
+            }
+        }
+        const QDir sourceDir=QFileInfo(source).dir();
+        for(const QString &src:files) {
+            QString relative=sourceDir.relativeFilePath(src);
+            if(relative=="."||relative.startsWith("../")) relative=QFileInfo(src).fileName();
+            const QString dst=QDir(folder).filePath(relative);
+            if(QFileInfo(src).absoluteFilePath()==QFileInfo(dst).absoluteFilePath()) continue;
+            QDir().mkpath(QFileInfo(dst).absolutePath());
+            QFile::remove(dst);
+            if(!QFile::copy(src,dst)) return false;
+        }
+        return true;
+    }
+
+    void importGame() {
+        const QString source=QFileDialog::getOpenFileName(this,"Import PlayStation game",{},
+            "PlayStation images (*.cue *.bin *.iso *.chd *.pbp *.ccd *.toc *.m3u)");
+        if(source.isEmpty()) return;
+        const QString folder=QDir(libraryRoot_).filePath(QFileInfo(source).completeBaseName());
+        if(!importDiscSet(source,folder)) {
+            QMessageBox::critical(this,"Import failed","Could not copy the image or one of its referenced tracks.");
+            return;
+        }
+        scanLibrary();
+    }
+
+    void addGamesFolder() {
+        const QString folder=QFileDialog::getExistingDirectory(this,"Choose games folder",libraryRoot_);
+        if(folder.isEmpty()) return;
+        libraryRoot_=folder;
+        saveSettings();
+        scanLibrary();
+    }
+
+    void openPhysicalDisc() {
+        QStringList drives;
+#ifdef Q_OS_WIN
+        const DWORD mask=GetLogicalDrives();
+        for(int i=0;i<26;++i) if(mask&(1u<<i)) {
+            wchar_t root[]=L"A:\\"; root[0]=wchar_t(L'A'+i);
+            if(GetDriveTypeW(root)==DRIVE_CDROM)
+                drives<<QStringLiteral("\\\\.\\%1:").arg(QChar('A'+i));
+        }
+#else
+        QDir dev("/dev");
+        for(const QString &entry:dev.entryList({"sr*","cdrom","dvd"},QDir::System|QDir::Readable))
+            drives<<"/dev/"+entry;
+#endif
+        if(drives.isEmpty()) {
+            QMessageBox::information(this,"Optical drive","No readable optical drive was detected.");
+            return;
+        }
+        bool accepted=false;
+        const QString device=QInputDialog::getItem(this,"Open physical PlayStation disc",
+                                                    "Optical drive:",drives,0,false,&accepted);
+        if(!accepted||device.isEmpty()) return;
+        if(!core_.isLoaded()) selectCore();
+        if(core_.isLoaded()) startGame(device);
+    }
+
     bool isPhysicalSource(const QString &path) const {
 #ifdef Q_OS_WIN
         return path.startsWith("\\\\.\\");
