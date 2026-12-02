@@ -832,28 +832,37 @@ private:
     }
 
     void selectCard() {
+        if(gameLoaded_) {
+            QMessageBox::information(this,"Memory card","Eject the game before changing its memory card.");
+            return;
+        }
         const QString path = QFileDialog::getOpenFileName(this, "Select PlayStation memory card",
                                                           {}, "Memory card (*.mc *.mcr *.srm);;All files (*)");
         if (!path.isEmpty()) {
             cardPath_ = path;
+            saveRamPath_.clear();
             saveSettings();
             statusBar()->showMessage("Memory card selected: " + QFileInfo(path).fileName());
         }
     }
 
     void createCard() {
+        if(gameLoaded_) {
+            QMessageBox::information(this,"Memory card","Eject the game before creating or changing its memory card.");
+            return;
+        }
         const QString path = QFileDialog::getSaveFileName(this, "Create PlayStation memory card",
                                                           appData() + "/MemoryCard.mc", "Memory card (*.mc)");
         if (path.isEmpty()) return;
         QByteArray card(128 * 1024, char(0xff));
         card[0] = 'M'; card[1] = 'C';
-        QFile file(path);
-        if (!file.open(QIODevice::WriteOnly) || file.write(card) != card.size()) {
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(card) != card.size() || !file.commit()) {
             QMessageBox::critical(this, "Memory card error", "Could not create the 128 KiB memory card.");
             return;
         }
-        file.close();
         cardPath_ = path;
+        saveRamPath_.clear();
         saveSettings();
         statusBar()->showMessage("Created 128 KiB memory card: " + path);
     }
