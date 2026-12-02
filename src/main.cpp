@@ -40,6 +40,7 @@
 #define NOMINMAX
 #include <Windows.h>
 #include <Xinput.h>
+#include <dinput.h>
 #elif defined(Q_OS_LINUX)
 #include <fcntl.h>
 #include <unistd.h>
@@ -126,6 +127,10 @@ public:
     }
 
     ~RetroStationWindow() override {
+#ifdef Q_OS_WIN
+        if(directJoystick_) { directJoystick_->Unacquire(); directJoystick_->Release(); }
+        if(directInput_) directInput_->Release();
+#endif
 #ifdef Q_OS_LINUX
         if (joystickFd_ >= 0) ::close(joystickFd_);
 #endif
@@ -156,11 +161,55 @@ public:
         audioDevice_->write(reinterpret_cast<const char *>(samples), bytes);
     }
 
+    static BOOL CALLBACK enumJoystick(const DIDEVICEINSTANCE *instance, VOID *context) {
+        auto *self=static_cast<RetroStationWindow *>(context);
+        if(FAILED(self->directInput_->CreateDevice(instance->guidInstance,&self->directJoystick_,nullptr)))
+            return DIENUM_CONTINUE;
+        if(FAILED(self->directJoystick_->SetDataFormat(&c_dfDIJoystick2)) ||
+           FAILED(self->directJoystick_->SetCooperativeLevel(reinterpret_cast<HWND>(self->surface_->winId()),
+                                                              DISCL_BACKGROUND|DISCL_NONEXCLUSIVE))) {
+            self->directJoystick_->Release(); self->directJoystick_=nullptr;
+            return DIENUM_CONTINUE;
+        }
+        self->directJoystick_->Acquire();
+        return DIENUM_STOP;
+    }
+
     void pollGamepad() {
 #ifdef Q_OS_WIN
-        XINPUT_STATE state{};
         gamepadButtons_.clear();
-        if (XInputGetState(0,&state)!=ERROR_SUCCESS) return;
+        XINPUT_STATE state{};
+        if (XInputGetState(0,&state)!=ERROR_SUCCESS) {
+            if(!directInput_) {
+                if(SUCCEEDED(DirectInput8Create(GetModuleHandle(nullptr),DIRECTINPUT_VERSION,
+                   IID_IDirectInput8,reinterpret_cast<void **>(&directInput_),nullptr)))
+                    directInput_->EnumDevices(DI8DEVCLASS_GAMECTRL,enumJoystick,this,DIEDFL_ATTACHEDONLY);
+            }
+            if(directJoystick_) {
+                HRESULT hr=directJoystick_->Poll();
+                if(FAILED(hr)) { directJoystick_->Acquire(); directJoystick_->Poll(); }
+                DIJOYSTATE2 js{};
+                if(SUCCEEDED(directJoystick_->GetDeviceState(sizeof(js),&js))) {
+                    const BYTE map[]={RETRO_DEVICE_ID_JOYPAD_B,RETRO_DEVICE_ID_JOYPAD_A,
+                        RETRO_DEVICE_ID_JOYPAD_Y,RETRO_DEVICE_ID_JOYPAD_X,RETRO_DEVICE_ID_JOYPAD_L,
+                        RETRO_DEVICE_ID_JOYPAD_R,RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_START,
+                        RETRO_DEVICE_ID_JOYPAD_L3,RETRO_DEVICE_ID_JOYPAD_R3};
+                    for(unsigned i=0;i<sizeof(map);++i) if(js.rgbButtons[i]&0x80) gamepadButtons_.insert(map[i]);
+                    if(js.lX<22000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_LEFT);
+                    if(js.lX>42000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_RIGHT);
+                    if(js.lY<22000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_UP);
+                    if(js.lY>42000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_DOWN);
+                    if(js.rgdwPOV[0]!=0xffffffff) {
+                        const DWORD pov=js.rgdwPOV[0];
+                        if(pov>=31500||pov<=4500) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_UP);
+                        if(pov>=4500&&pov<=13500) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_RIGHT);
+                        if(pov>=13500&&pov<=22500) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_DOWN);
+                        if(pov>=22500&&pov<=31500) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_LEFT);
+                    }
+                }
+            }
+            return;
+        }
         const WORD b=state.Gamepad.wButtons;
         const std::pair<WORD,unsigned> map[]={{XINPUT_GAMEPAD_DPAD_UP,RETRO_DEVICE_ID_JOYPAD_UP},{XINPUT_GAMEPAD_DPAD_DOWN,RETRO_DEVICE_ID_JOYPAD_DOWN},{XINPUT_GAMEPAD_DPAD_LEFT,RETRO_DEVICE_ID_JOYPAD_LEFT},{XINPUT_GAMEPAD_DPAD_RIGHT,RETRO_DEVICE_ID_JOYPAD_RIGHT},{XINPUT_GAMEPAD_A,RETRO_DEVICE_ID_JOYPAD_B},{XINPUT_GAMEPAD_B,RETRO_DEVICE_ID_JOYPAD_A},{XINPUT_GAMEPAD_X,RETRO_DEVICE_ID_JOYPAD_Y},{XINPUT_GAMEPAD_Y,RETRO_DEVICE_ID_JOYPAD_X},{XINPUT_GAMEPAD_START,RETRO_DEVICE_ID_JOYPAD_START},{XINPUT_GAMEPAD_BACK,RETRO_DEVICE_ID_JOYPAD_SELECT},{XINPUT_GAMEPAD_LEFT_SHOULDER,RETRO_DEVICE_ID_JOYPAD_L},{XINPUT_GAMEPAD_RIGHT_SHOULDER,RETRO_DEVICE_ID_JOYPAD_R}};
         for(const auto &m:map) if(b&m.first) gamepadButtons_.insert(m.second);
@@ -307,6 +356,10 @@ private:
     QListWidget *savedList_ = nullptr;
     QString savedGamesRoot_;
     QSet<unsigned> gamepadButtons_;
+#ifdef Q_OS_WIN
+    LPDIRECTINPUT8 directInput_ = nullptr;
+    LPDIRECTINPUTDEVICE8 directJoystick_ = nullptr;
+#endif
 #ifdef Q_OS_LINUX
     int joystickFd_ = -1;
 #endif

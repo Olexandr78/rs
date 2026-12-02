@@ -17,7 +17,7 @@ target_include_directories(retrostation PRIVATE third_party/libretro)
 target_link_libraries(retrostation PRIVATE Qt6::Widgets Qt6::Multimedia)
 
 if(WIN32)
-    target_link_libraries(retrostation PRIVATE Xinput9_1_0)
+    target_link_libraries(retrostation PRIVATE Xinput9_1_0 dinput8 dxguid)
 endif()
 
 if(WIN32)
