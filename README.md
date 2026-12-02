@@ -47,7 +47,7 @@ Linux executable: build/retrostation
 ## First launch
 
 1. Download the matching beetle-psx-windows or beetle-psx-linux artifact from the **Build bundled PS1 core** workflow.
-2. Extract the core library into a cores folder beside the RetroStation executable. On Windows, keep the included MinGW runtime DLLs in that same folder.
+2. Extract the core library into a cores folder beside the RetroStation executable. On Windows, place the included MinGW runtime DLLs beside retrostation.exe so the Windows loader can find them.
 3. Start RetroStation. It automatically checks the cores folder; otherwise use **File → Select PS1 core**.
 4. Optionally choose a BIOS directory under **System → Select BIOS folder**. Beetle PSX provides an OpenBIOS fallback if no firmware is supplied; a user BIOS can be used instead.
 5. Create or select a memory card under **File**, then open a game image or double-click a library entry.
