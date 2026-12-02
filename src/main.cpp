@@ -878,14 +878,17 @@ private:
                     const bool launched = QProcess::startDetached(
                         installedEmulator, {"-portable"},
                         QFileInfo(installedEmulator).absolutePath());
-                    QMessageBox::information(this, "АвтоНастройка завершена",
-                        "PCSX2 скачан, распакован и подготовлен в portable-режиме.\n"
-                        "Папки BIOS, карт памяти, состояний и скриншотов созданы.\n\n"
-                        QString("PCSX2 ") + (launched ? "запущен для первичной настройки." :
-                            "не удалось автоматически открыть — запусти его вручную.") +
-                        "\n\nОсталось добавить собственный BIOS PS2 (.bin) сюда:\n" +
-                        QDir::toNativeSeparators(ps2BiosPath()) +
-                        "\n\nИгры PS2 храни в:\n" + QDir::toNativeSeparators(folderPath("PS2/Games")));
+                    const QString setupMessage =
+                        QString("PCSX2 скачан, распакован и подготовлен в portable-режиме.\n"
+                                "Папки BIOS, карт памяти, состояний и скриншотов созданы.\n\n"
+                                "%1\n\n"
+                                "Осталось добавить собственный BIOS PS2 (.bin) сюда:\n%2"
+                                "\n\nИгры PS2 храни в:\n%3")
+                            .arg(launched ? "PCSX2 запущен для первичной настройки." :
+                                           "Не удалось автоматически открыть — запусти его вручную.")
+                            .arg(QDir::toNativeSeparators(ps2BiosPath()))
+                            .arg(QDir::toNativeSeparators(folderPath("PS2/Games")));
+                    QMessageBox::information(this, "АвтоНастройка завершена", setupMessage);
                     statusBar()->showMessage("PCSX2 установлен; ожидается собственный BIOS PS2", 8000);
                 } else {
                     QMessageBox::critical(this, "Ошибка АвтоНастройки",
