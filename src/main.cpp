@@ -592,7 +592,7 @@ private:
         const QString targetName=targetInfo.fileName();
         const QString stageName=targetName+".importing";
         const QString backupName=targetName+".previous";
-        QDir(stageName).removeRecursively();
+        QDir(parent.filePath(stageName)).removeRecursively();
         const QString stagePath=parent.filePath(stageName);
         if(!QDir().mkpath(stagePath)) return false;
 
