@@ -532,7 +532,7 @@ private:
     }
 
     void saveCurrentGameToComputer() {
-        if(!gameLoaded_||gamePath_.startsWith("/dev/")||gamePath_.startsWith("\\\\\\\\.\\")||!QFileInfo::exists(gamePath_)) {
+        if(!gameLoaded_||gamePath_.startsWith("/dev/")||gamePath_.startsWith("\\\\.\\")||!QFileInfo::exists(gamePath_)) {
             QMessageBox::information(this,"Save game to computer","Start a disc-image game first. Physical discs cannot be copied as image files by this command.");
             return;
         }
