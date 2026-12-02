@@ -151,7 +151,7 @@ public:
             {"Фото", "▧", {"Открыть скриншоты", "Сделать снимок экрана"}, {"screenshots", "screenshot"}},
             {"Музыка", "♫", {"Устройство вывода звука"}, {"audio-info"}},
             {"Видео", "▣", {"Полноэкранный режим", "Вернуться в меню"}, {"fullscreen", "home"}},
-            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Запустить игру PS2", "АвтоНастройка PS2", "Папка игр PS2", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library", "saved", "physical", "launch-ps2", "auto-setup", "ps2-folder", "save-state", "load-state", "pause", "copy-game"}},
+            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Запустить игру PS2", "Запустить диск PS2 (E:)", "АвтоНастройка PS2", "Папка игр PS2", "Сохранить состояние", "Загрузить состояние", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library", "saved", "physical", "launch-ps2", "launch-ps2-disc", "auto-setup", "ps2-folder", "save-state", "load-state", "pause", "copy-game"}},
             {"Сеть", "◎", {"Открыть папку RetroStation", "Показать карту папок"}, {"open-root", "settings"}}
         };
         for (int i = 0; i < categories_.size(); ++i) {
@@ -598,6 +598,7 @@ private:
         disc->addAction("Next disc",this,[this]{changeDisc(1);});
         auto *ps2 = menuBar()->addMenu("&PlayStation 2");
         ps2->addAction("Запустить образ PS2…", this, [this] { selectPs2Game(); });
+        ps2->addAction("Запустить диск PS2 (E:)…", this, [this] { launchPs2Disc(); });
         ps2->addAction("АвтоНастройка — скачать и настроить PCSX2", this, [this] { autoSetupPs2(); });
         ps2->addAction("Открыть папку PS2", this, [this] { openFolder(folderPath("PS2/Games")); });
         ps2->addAction("Открыть папку BIOS PS2", this, [this] { openFolder(ps2BiosPath()); });
@@ -665,6 +666,7 @@ private:
         else if (action == "saved") selectGameFromFolder(savedGamesRoot_, "Сохранённые игры");
         else if (action == "physical") openPhysicalDisc();
         else if (action == "launch-ps2") selectPs2Game();
+        else if (action == "launch-ps2-disc") launchPs2Disc();
         else if (action == "auto-setup") autoSetupPs2();
         else if (action == "ps2-folder") openFolder(folderPath("PS2/Games"));
         else if (action == "core") selectCore();
@@ -750,6 +752,37 @@ private:
             return;
         }
         statusBar()->showMessage("Запущен PCSX2: " + QFileInfo(path).fileName(), 5000);
+    }
+
+    void launchPs2Disc() {
+        const QString emulator = ps2EmulatorPath();
+        if (emulator.isEmpty()) {
+            const auto answer = QMessageBox::question(this, "PCSX2 не установлен",
+                "Для запуска DVD PS2 нужно сначала установить PCSX2. Запустить АвтоНастройку?",
+                QMessageBox::Yes | QMessageBox::No);
+            if (answer == QMessageBox::Yes) autoSetupPs2();
+            return;
+        }
+        bool biosFound = false;
+        QDirIterator it(ps2BiosPath(), {"*.bin", "*.BIN"}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) { it.next(); biosFound = true; break; }
+        if (!biosFound) {
+            QMessageBox::warning(this, "Нужен BIOS PS2",
+                "Положи собственный BIOS PS2 (.bin) в папку:\\n" + QDir::toNativeSeparators(ps2BiosPath()));
+            openFolder(ps2BiosPath());
+            return;
+        }
+#ifdef Q_OS_WIN
+        const QString drive = "E:";
+#else
+        const QString drive = "/dev/sr0";
+#endif
+        const QStringList args = {"-portable", "-fullscreen", "-disc", drive};
+        if (!QProcess::startDetached(emulator, args, QFileInfo(emulator).absolutePath())) {
+            QMessageBox::critical(this, "PCSX2", "Не удалось запустить PCSX2 с физическим диском.");
+            return;
+        }
+        statusBar()->showMessage("Запуск физического диска PS2 из " + drive, 5000);
     }
 
     void autoSetupPs2() {

@@ -23,7 +23,7 @@ RetroStation is a Qt 6 frontend for PlayStation 1 and PlayStation 2. PS1 uses Li
 
 ## PlayStation 2 and AutoSetup
 
-Choose **PlayStation 2 → АвтоНастройка** (or the matching XMB item). The setup downloads the latest stable PCSX2 release from the official PCSX2 GitHub project, extracts it into `~/RetroStation/PS2/PCSX2` (Windows: `%USERPROFILE%\\RetroStation\\PS2\\PCSX2`), and creates portable `inis` and `bios` folders. PS2 images belong in `RetroStation/PS2/Games`. Use **PlayStation 2 → Запустить образ PS2** to launch ISO, CHD, CSO, ZSO or ELF files in PCSX2 fullscreen. A real PS2 BIOS dump from a console you own is required; AutoSetup deliberately does not download copyrighted BIOS files. Put `.bin` BIOS files in `RetroStation/PS2/PCSX2/bios`. On Windows, the official PCSX2 build requires the x64 Microsoft Visual C++ runtime.
+Choose **PlayStation 2 → АвтоНастройка** (or the matching XMB item). The setup downloads the latest stable PCSX2 release from the official PCSX2 GitHub project, extracts it into `~/RetroStation/PS2/PCSX2` (Windows: `%USERPROFILE%\\RetroStation\\PS2\\PCSX2`), and creates portable `inis` and `bios` folders. PS2 images belong in `RetroStation/PS2/Games`. Use **PlayStation 2 → Запустить образ PS2** to launch ISO, CHD, CSO, ZSO or ELF files in PCSX2 fullscreen. **Запустить диск PS2 (E:)** passes the physical optical drive to PCSX2 directly (Windows drive E:; Linux `/dev/sr0`). A real PS2 BIOS dump from a console you own is required; AutoSetup deliberately does not download copyrighted BIOS files. Put `.bin` BIOS files in `RetroStation/PS2/PCSX2/bios`. On Windows, the official PCSX2 build requires the x64 Microsoft Visual C++ runtime.
 
 ## Keyboard controls
 
