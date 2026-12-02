@@ -810,7 +810,9 @@ private:
                 QMessageBox::critical(this,"Disc copy failed","cdrdao could not create a complete disc image.\n"+error);
             }
         });
-        process->start(executable,{"read-cd","--device",device,"--read-raw","--datafile",binPath,tocPath});
+        process->setWorkingDirectory(folder);
+        process->start(executable,{"read-cd","--device",device,"--read-raw","--datafile",
+                                   QFileInfo(binPath).fileName(),QFileInfo(tocPath).fileName()});
         if(!process->waitForStarted(3000)) {
             discDumpProcess_=nullptr;
             QMessageBox::critical(this,"Disc copy failed","Could not start cdrdao: "+process->errorString());
