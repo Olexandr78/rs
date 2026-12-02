@@ -21,3 +21,4 @@ libxinerama-dev
 libxcursor-dev
 libxi-dev
 libgl1-mesa-dev
+cdrdao

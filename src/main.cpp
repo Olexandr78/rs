@@ -533,7 +533,7 @@ private:
         }
         files.sort(Qt::CaseInsensitive);
         QSet<QString> cue;
-        for(const auto &p:files) if(QFileInfo(p).suffix().compare("cue",Qt::CaseInsensitive)==0)
+        for(const auto &p:files) if(QFileInfo(p).suffix().compare("cue",Qt::CaseInsensitive)==0||QFileInfo(p).suffix().compare("toc",Qt::CaseInsensitive)==0)
             cue.insert(QFileInfo(p).absolutePath()+"/"+QFileInfo(p).completeBaseName().toLower());
         for(const auto &p:files) {
             QFileInfo i(p);
@@ -576,6 +576,7 @@ private:
         const QString folder=QFileInfo(tocPath).absolutePath();
         const QString binPath=QDir(folder).filePath(QFileInfo(tocPath).completeBaseName()+".bin");
         QDir().mkpath(folder);
+        stopGame();
         auto *process=new QProcess(this);
         discDumpProcess_=process;
         connect(process,&QProcess::readyReadStandardError,this,[this,process] {
