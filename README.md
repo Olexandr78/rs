@@ -52,7 +52,7 @@ On Windows, run `build/Release/retrostation.exe`. On Linux, run `build/retrostat
 4. Optionally create or select a memory card under **File**.
 5. Choose **File → Open game image** and select a disc image supported by the core.
 
-The project builds the open-source Beetle PSX Libretro core separately for Windows/Linux. The Debian Live ISO build compiles and installs the core into the image. Desktop users download the matching `beetle-psx-windows` or `beetle-psx-linux` artifact from the **Build bundled PS1 core** workflow, extract its `*_libretro.dll` / `*_libretro.so` file into a `cores` subfolder beside the application, and launch RetroStation. The application checks that folder automatically. Beetle PSX uses OpenBIOS when no firmware is supplied, while user-provided BIOS files can be placed in the configured system folder.
+The project builds the open-source Beetle PSX Libretro core separately for Windows/Linux. The Debian Live ISO build compiles and installs the core into the image. Desktop users download the matching `beetle-psx-windows` or `beetle-psx-linux` artifact from the **Build bundled PS1 core** workflow, extract the core library (and, on Windows, the included MinGW runtime DLLs) into a `cores` subfolder beside the application, and launch RetroStation. The application checks that folder automatically. Beetle PSX uses OpenBIOS when no firmware is supplied, while user-provided BIOS files can be placed in the configured system folder.
 
 The core's own compatibility and format support determine which games can run. Use game images and BIOS files that you are legally entitled to use.
 
