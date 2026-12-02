@@ -228,6 +228,27 @@ public:
             return data != nullptr;
         case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
             return true;
+        case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE: {
+            if(!data) return false;
+            diskControl_=*static_cast<const retro_disk_control_callback *>(data);
+            diskControlAvailable_=diskControl_.set_eject_state&&diskControl_.get_eject_state&&
+                diskControl_.get_image_index&&diskControl_.set_image_index&&diskControl_.get_num_images;
+            return diskControlAvailable_;
+        }
+        case RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE: {
+            if(!data) return false;
+            const auto *ext=static_cast<const retro_disk_control_ext_callback *>(data);
+            diskControl_.set_eject_state=ext->set_eject_state;
+            diskControl_.get_eject_state=ext->get_eject_state;
+            diskControl_.get_image_index=ext->get_image_index;
+            diskControl_.set_image_index=ext->set_image_index;
+            diskControl_.get_num_images=ext->get_num_images;
+            diskControl_.replace_image_index=ext->replace_image_index;
+            diskControl_.add_image_index=ext->add_image_index;
+            diskControlAvailable_=diskControl_.set_eject_state&&diskControl_.get_eject_state&&
+                diskControl_.get_image_index&&diskControl_.set_image_index&&diskControl_.get_num_images;
+            return diskControlAvailable_;
+        }
         case RETRO_ENVIRONMENT_SET_VARIABLES: {
             if(!data) return false;
             const auto *vars=static_cast<const retro_variable *>(data);
@@ -290,6 +311,8 @@ private:
     int joystickFd_ = -1;
 #endif
     retro_system_av_info avInfo_{};
+    retro_disk_control_callback diskControl_{};
+    bool diskControlAvailable_ = false;
 
     decltype(&retro_api_version) coreApiVersion_ = nullptr;
     decltype(&retro_get_system_info) coreGetSystemInfo_ = nullptr;
@@ -320,6 +343,10 @@ private:
         library->addAction("Rescan library", this, [this] { scanLibrary(); });
         library->addAction("Open library folder", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(libraryRoot_)); });
         library->addAction("Show save files", this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromUtf8(g_savePath))); });
+        auto *disc = menuBar()->addMenu("&Disc");
+        disc->addAction("Eject / insert disc",this,[this]{toggleDiscTray();});
+        disc->addAction("Previous disc",this,[this]{changeDisc(-1);});
+        disc->addAction("Next disc",this,[this]{changeDisc(1);});
         auto *saved = menuBar()->addMenu("&Saved Games");
         saved->addAction("Save current game to computer…", this, [this] { saveCurrentGameToComputer(); });
         saved->addAction("Refresh saved games", this, [this] { scanSavedGames(); });
@@ -573,6 +600,8 @@ private:
         coreGetAvInfo_ = nullptr;
         coreSetController_ = nullptr;
         coreReset_ = nullptr;
+        diskControl_ = {};
+        diskControlAvailable_ = false;
     }
 
     bool loadCore(const QString &path) {
@@ -755,6 +784,28 @@ private:
         audioSink_ = new QAudioSink(device, format, this);
         audioSink_->setBufferSize(format.sampleRate() * 4 / 2);
         audioDevice_ = audioSink_->start();
+    }
+
+    void toggleDiscTray() {
+        if(!gameLoaded_||!diskControlAvailable_||!diskControl_.get_eject_state||!diskControl_.set_eject_state) {
+            statusBar()->showMessage("The loaded core does not expose disc control",5000); return;
+        }
+        const bool eject=!diskControl_.get_eject_state();
+        if(diskControl_.set_eject_state(eject)) statusBar()->showMessage(eject?"Disc ejected":"Disc inserted",4000);
+    }
+
+    void changeDisc(int delta) {
+        if(!gameLoaded_||!diskControlAvailable_||!diskControl_.get_image_index||!diskControl_.get_num_images||!diskControl_.set_image_index||!diskControl_.set_eject_state) {
+            statusBar()->showMessage("The loaded core does not expose multi-disc control",5000); return;
+        }
+        const unsigned count=diskControl_.get_num_images();
+        const unsigned current=diskControl_.get_image_index();
+        const int next=int(current)+delta;
+        if(count<2||next<0||next>=int(count)) { statusBar()->showMessage("No disc at that index",3000); return; }
+        if(!diskControl_.set_eject_state(true)) return;
+        const bool changed=diskControl_.set_image_index(unsigned(next));
+        const bool inserted=diskControl_.set_eject_state(false);
+        if(changed&&inserted) statusBar()->showMessage(QString("Disc %1 of %2").arg(next+1).arg(count),5000);
     }
 
     void stopGame() {
