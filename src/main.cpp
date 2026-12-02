@@ -904,19 +904,26 @@ private:
     }
 
     void copyCardBack() {
-        if(saveRamPath_.isEmpty()||cardPath_.isEmpty()||!QFileInfo::exists(saveRamPath_)) return;
-        if(QFileInfo(cardPath_).absoluteFilePath()==QFileInfo(saveRamPath_).absoluteFilePath()) return;
+        if(saveRamPath_.isEmpty()||cardPath_.isEmpty()) return;
+        if(!QFileInfo::exists(saveRamPath_)) { saveRamPath_.clear(); return; }
+        if(QFileInfo(cardPath_).absoluteFilePath()==QFileInfo(saveRamPath_).absoluteFilePath()) {
+            saveRamPath_.clear();
+            return;
+        }
         QFile source(saveRamPath_);
         if(!source.open(QIODevice::ReadOnly)) return;
         const QByteArray data=source.readAll();
         if(data.size()!=128*1024) {
             statusBar()->showMessage("Memory-card save has an unexpected size; original card was preserved.",8000);
+            saveRamPath_.clear();
             return;
         }
         QSaveFile target(cardPath_);
         if(!target.open(QIODevice::WriteOnly)||target.write(data)!=data.size()||!target.commit()) {
             statusBar()->showMessage("Could not update the selected memory card; original file was preserved.",8000);
+            return;
         }
+        saveRamPath_.clear();
     }
 
     bool startGame(const QString &path) {
