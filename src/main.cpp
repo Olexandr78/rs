@@ -1055,7 +1055,8 @@ private:
                 }
                 scanSavedGames();
                 if(launchAfterDump) {
-                    if(!core_.isLoaded() && !selectCore()) return;
+                    if(!core_.isLoaded()) selectCore();
+                    if(!core_.isLoaded()) return;
                     if(startGame(cuePath))
                         statusBar()->showMessage("Physical PlayStation CD read and launched: "+QFileInfo(cuePath).fileName(),8000);
                 } else {
