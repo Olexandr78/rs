@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $release = Invoke-RestMethod -Headers @{ "User-Agent" = "RetroStation-AutoSetup" } -Uri "https://api.github.com/repos/PCSX2/pcsx2/releases/latest"
-$asset = $release.assets | Where-Object { $_.name -match "windows-x64-Qt\\.7z$" } | Select-Object -First 1
+$asset = $release.assets | Where-Object { $_.name -match "windows-x64-Qt\.7z$" } | Select-Object -First 1
 if (-not $asset) { throw "Официальный релиз PCSX2 не содержит Windows x64 portable archive." }
 $archive = Join-Path $env:TEMP $asset.name
 $extractor = Join-Path $env:TEMP "RetroStation-7zr.exe"
@@ -18,9 +18,6 @@ if ($LASTEXITCODE -ne 0) { throw "Не удалось распаковать а�
 $exe = Get-ChildItem -Path $InstallDir -Filter "pcsx2-qt.exe" -File -Recurse | Select-Object -First 1
 if (-not $exe) { throw "После распаковки не найден pcsx2-qt.exe." }
 New-Item -ItemType Directory -Force -Path (Join-Path $exe.DirectoryName "inis"), (Join-Path $exe.DirectoryName "bios") | Out-Null
-if ($exe.DirectoryName -ne $InstallDir) {
-    $portable = Join-Path $InstallDir "pcsx2-qt.exe"
-    if (-not (Test-Path $portable)) { Copy-Item $exe.FullName $portable }
-}
+New-Item -ItemType File -Force -Path (Join-Path $exe.DirectoryName "portable.txt") | Out-Null
 Remove-Item $archive,$extractor -Force -ErrorAction SilentlyContinue
 Write-Output ("PCSX2 " + $release.tag_name + " установлен: " + $InstallDir)

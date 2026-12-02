@@ -139,7 +139,7 @@ public:
         auto *heading = new QHBoxLayout;
         auto *brand = new QLabel("RetroStation", this);
         brand->setStyleSheet("color:white;font-size:30px;font-weight:300;letter-spacing:2px;background:transparent;");
-        auto *edition = new QLabel("PLAYSTATION 1  •  XMB HOME", this);
+        auto *edition = new QLabel("PLAYSTATION 1 + 2  •  XMB HOME", this);
         edition->setStyleSheet("color:#c9e6ff;font-size:11px;letter-spacing:2px;background:transparent;");
         heading->addWidget(brand); heading->addStretch(); heading->addWidget(edition, 0, Qt::AlignVCenter);
         root->addLayout(heading);
@@ -704,14 +704,19 @@ private:
     QString ps2RootPath() const { return folderPath("PS2"); }
     QString ps2EmulatorPath() const {
 #ifdef Q_OS_WIN
-        const QStringList candidates = {QDir(ps2RootPath()+"/PCSX2").filePath("pcsx2-qt.exe")};
+        QDirIterator it(QDir(ps2RootPath()+"/PCSX2").absolutePath(), {"pcsx2-qt.exe"}, QDir::Files, QDirIterator::Subdirectories);
+        if (it.hasNext()) return it.next();
 #else
-        const QStringList candidates = {QDir(ps2RootPath()+"/PCSX2").filePath("pcsx2.AppImage")};
+        const QString candidate = QDir(ps2RootPath()+"/PCSX2").filePath("pcsx2.AppImage");
+        if (QFileInfo::exists(candidate)) return candidate;
 #endif
-        for (const QString &candidate : candidates) if (QFileInfo::exists(candidate)) return candidate;
         return {};
     }
-    QString ps2BiosPath() const { return QDir(ps2RootPath()+"/PCSX2").filePath("bios"); }
+    QString ps2BiosPath() const {
+        const QString emulator = ps2EmulatorPath();
+        const QString base = emulator.isEmpty() ? QDir(ps2RootPath()+"/PCSX2").absolutePath() : QFileInfo(emulator).absolutePath();
+        return QDir(base).filePath("bios");
+    }
 
     void selectPs2Game() {
         const QString path = QFileDialog::getOpenFileName(this, "Выбрать игру PlayStation 2",
@@ -739,7 +744,7 @@ private:
             return;
         }
         QStringList args;
-        args << "-fullscreen" << path;
+        args << "-portable" << "-fullscreen" << "--" << path;
         if (!QProcess::startDetached(emulator, args, QFileInfo(emulator).absolutePath())) {
             QMessageBox::critical(this, "PCSX2", "Не удалось запустить PCSX2. Проверь установку и Visual C++ Runtime.");
             return;
