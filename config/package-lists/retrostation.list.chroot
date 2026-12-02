@@ -9,3 +9,15 @@ libxcb-cursor0
 xserver-xorg
 lightdm
 openbox
+git
+build-essential
+pkg-config
+libasound2-dev
+libudev-dev
+libx11-dev
+libxext-dev
+libxrandr-dev
+libxinerama-dev
+libxcursor-dev
+libxi-dev
+libgl1-mesa-dev
