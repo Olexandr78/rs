@@ -19,7 +19,7 @@ jobs:
       - name: Install live-build
         run: |
           sudo apt-get update
-          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools debian-archive-keyring isolinux syslinux-common
+          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools cpio debian-archive-keyring isolinux syslinux-common
       - name: Configure Debian Live
         run: |
           mkdir -p config/package-lists config/includes.chroot/opt/retrostation config/hooks/live
@@ -46,6 +46,11 @@ jobs:
           install -m 0644 "$ISOLINUX_BIN" config/bootloaders/isolinux/isolinux.bin
           install -m 0644 "$VESAMENU" config/bootloaders/isolinux/vesamenu.c32
           cp /usr/lib/syslinux/modules/bios/*.c32 config/bootloaders/isolinux/ || true
+          # Debian mode does not create bootlogo, but lb_binary_syslinux
+          # unconditionally extracts it as a cpio archive. An empty newc
+          # archive satisfies that step; live-build rebuilds it afterwards.
+          printf '' | cpio --create --format=newc > config/bootloaders/isolinux/bootlogo
+          test -s config/bootloaders/isolinux/bootlogo
       - name: Build ISO
         run: |
           # Build in stages: install the kernel in chroot and stage its files
