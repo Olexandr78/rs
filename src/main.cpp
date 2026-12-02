@@ -69,6 +69,7 @@
 #endif
 #include <dinput.h>
 #elif defined(Q_OS_LINUX)
+#include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 #include <linux/joystick.h>
@@ -460,7 +461,8 @@ public:
 #elif defined(Q_OS_LINUX)
         if(joystickFd_<0) { joystickFd_=::open("/dev/input/js0",O_RDONLY|O_NONBLOCK); if(joystickFd_<0) return; }
         js_event e{};
-        while(::read(joystickFd_,&e,sizeof(e))==sizeof(e)) {
+        ssize_t bytes = 0;
+        while((bytes=::read(joystickFd_,&e,sizeof(e)))==ssize_t(sizeof(e))) {
             const unsigned type=e.type & ~JS_EVENT_INIT;
             if(type==JS_EVENT_BUTTON) {
                 const unsigned map[]={RETRO_DEVICE_ID_JOYPAD_B,RETRO_DEVICE_ID_JOYPAD_A,RETRO_DEVICE_ID_JOYPAD_Y,RETRO_DEVICE_ID_JOYPAD_X,RETRO_DEVICE_ID_JOYPAD_L,RETRO_DEVICE_ID_JOYPAD_R,RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_START,RETRO_DEVICE_ID_JOYPAD_L3,RETRO_DEVICE_ID_JOYPAD_R3};
@@ -484,6 +486,12 @@ public:
                     if(e.value > 16000) gamepadButtons_.insert(RETRO_DEVICE_ID_JOYPAD_DOWN); else gamepadButtons_.remove(RETRO_DEVICE_ID_JOYPAD_DOWN);
                 }
             }
+        }
+        if(bytes==0 || (bytes<0 && errno!=EAGAIN && errno!=EWOULDBLOCK && errno!=EINTR)) {
+            ::close(joystickFd_);
+            joystickFd_=-1;
+            gamepadButtons_.clear();
+            analogLeftX_=analogLeftY_=analogRightX_=analogRightY_=0;
         }
 #endif
     }
