@@ -1,4 +1,4 @@
-name: Build bootable RetroStation ISO
+name: RetroStation ISO Builder
 on:
   workflow_dispatch:
   push:
@@ -7,9 +7,9 @@ on:
       - "src/**"
       - "third_party/**"
       - "config/**"
-      - ".github/workflows/bootable-iso.yml"
+      - ".github/workflows/retrostation-iso.yml"
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: retrostation-iso-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   live-iso:
@@ -38,8 +38,6 @@ jobs:
           VESAMENU="$(dpkg -L syslinux-common | awk '/\/vesamenu\.c32$/ {print; exit}')"
           test -f "$ISOLINUX_BIN"
           test -f "$VESAMENU"
-          # The live-build theme may contain dangling symlinks for these
-          # bootloader files. Remove them before copying the real binaries.
           rm -f config/bootloaders/isolinux/isolinux.bin
           rm -f config/bootloaders/isolinux/vesamenu.c32
           install -m 0644 "$ISOLINUX_BIN" config/bootloaders/isolinux/isolinux.bin
@@ -47,10 +45,8 @@ jobs:
           cp /usr/lib/syslinux/modules/bios/*.c32 config/bootloaders/isolinux/ || true
       - name: Build ISO
         run: |
-          # Split live-build into stages so the kernel installed from the
-          # chroot package list is present in binary/live before bootloader
-          # generation. --linux-packages none intentionally skips live-build's
-          # own kernel installer, so stage the installed kernel ourselves.
+          # Build in stages: install the kernel in chroot and stage its files
+          # before live-build generates the bootloader configuration.
           sudo lb bootstrap
           sudo lb chroot
 
@@ -58,7 +54,6 @@ jobs:
           sudo cp -v chroot/boot/vmlinuz-* binary/live/
           sudo cp -v chroot/boot/initrd.img-* binary/live/
 
-          # Fail early with a useful message instead of a later syslinux mv error.
           sudo test -n "$(find binary/live -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit)"
           sudo test -n "$(find binary/live -maxdepth 1 -type f -name 'initrd.img-*' -print -quit)"
 
