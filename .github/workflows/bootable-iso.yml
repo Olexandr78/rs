@@ -21,7 +21,6 @@ jobs:
         run: |
           mkdir -p config/package-lists config/includes.chroot/opt/retrostation config/hooks/live
           cp -a src third_party CMakeLists.txt config/includes.chroot/opt/retrostation/
-          cp config/hooks/live/010-build-retrostation.hook.chroot config/hooks/live/
           chmod +x config/hooks/live/010-build-retrostation.hook.chroot
           lb config --distribution bookworm --archive-areas "main contrib non-free-firmware" --binary-images iso-hybrid --bootappend-live "boot=live components quiet splash" --debian-installer none --apt-recommends false
       - name: Build ISO
