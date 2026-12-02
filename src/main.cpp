@@ -1096,6 +1096,7 @@ private:
         progress.setValue(0);
         bool readOk=true;
         QString failure;
+        QStringList createdTrackFiles;
         for(int t=0;t<trackCount&&readOk;++t) {
             const TRACK_DATA &track=toc.TrackData[t];
             const qint64 first=addressToLba(track.Address);
@@ -1106,6 +1107,7 @@ private:
             const bool isData=(track.Control&0x04)!=0;
             const QString trackName=QString("%1_track%2.bin").arg(base).arg(int(track.TrackNumber),2,10,QChar('0'));
             const QString trackPath=QDir(folder).filePath(trackName);
+            createdTrackFiles<<trackPath;
             QFile output(trackPath);
             if(!output.open(QIODevice::WriteOnly|QIODevice::Truncate)) {
                 readOk=false; failure="Cannot create "+trackPath; break;
@@ -1136,7 +1138,7 @@ private:
                 lba+=count;
             }
             output.close();
-            if(!readOk) QFile::remove(trackPath);
+            if(!readOk) for(const QString &partial:createdTrackFiles) QFile::remove(partial);
             progress.setValue(t+1);
             QCoreApplication::processEvents();
         }
@@ -1150,7 +1152,8 @@ private:
         QFile cue(cuePath);
         const QByteArray cueBytes=cueText.toUtf8();
         if(!cue.open(QIODevice::WriteOnly|QIODevice::Text)||cue.write(cueBytes)!=cueBytes.size()) {
-            QMessageBox::critical(this,"CUE creation failed","The tracks were read, but the CUE descriptor could not be written.");
+            for(const QString &partial:createdTrackFiles) QFile::remove(partial);
+            QMessageBox::critical(this,"CUE creation failed","The tracks were read, but the CUE descriptor could not be written. Partial track files were removed.");
             return;
         }
         cue.close();

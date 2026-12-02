@@ -10,9 +10,9 @@ RetroStation is a Qt 6 desktop frontend for PlayStation 1 Libretro cores. It inc
 - Displays core video in the Qt window and outputs stereo audio.
 - Provides a recursive, dockable game library. Matching BIN tracks are hidden when a CUE or TOC descriptor is present.
 - Imports CUE, TOC and M3U disc sets with their referenced files; CCD imports include matching IMG/SUB companion files. Selecting a BIN automatically chooses a matching CUE when present.
-- Detects optical drives on Windows and Linux and passes the device path to the core. Beetle PSX can load physical CD-ROMs when the OS grants access.
+- Detects optical drives on Windows and Linux. Physical discs are read into a multi-track BIN/CUE image before being passed to Beetle PSX; raw device paths are never passed as game filenames.
 - Provides disc eject/insert and previous/next disc controls through the Libretro disk-control interface when the core exposes it.
-- Copies game images into a separate **Saved Games** library. For a physical disc, **Save current game to computer** uses cdrdao to create a TOC/BIN image.
+- Copies game images into a separate **Saved Games** library. Physical CD reading creates a multi-track image and can launch it immediately.
 - Saves and restores emulator states as .state files through Libretro serialization, using atomic file writes.
 - Creates 128 KiB .mc memory cards and bridges a selected .mc, .mcr or .srm card to the core's per-game .srm file. Card updates use atomic replacement.
 - Supports XInput and DirectInput gamepads on Windows, Linux joystick devices (/dev/input/js0), digital controls and both analog sticks.
@@ -58,9 +58,9 @@ Use game images and BIOS files that you are legally entitled to use.
 
 ## Physical discs and disc copies
 
-The frontend detects optical drives and passes their device paths to the selected core. Actual playback depends on core and OS support and on the current user's permissions.
+RetroStation does not hand a raw drive path to the emulator. On Windows it uses the native CD-ROM table-of-contents and raw-sector IOCTLs to read each data/audio track into separate BIN files and writes a CUE descriptor. On Linux it uses `cdrdao read-cd --read-raw` followed by `toc2cue`. The resulting CUE is launched by the PS1 core.
 
-To copy a physical disc into **Saved Games**, RetroStation runs cdrdao read-cd and creates a .toc descriptor plus a raw .bin image. The Live ISO includes cdrdao. On Windows, cdrdao must be installed separately, configured for ASPI, and supplied with the correct bus/id/lun device identifier when prompted. Disc copying can take several minutes.
+On Windows, raw reading is handled by the native Windows CD-ROM API; no external CD-reading utility or ASPI installation is required. On Linux, install `cdrdao` (the Live ISO already includes it) and ensure the current user has permission to read the optical device. Reading a disc can take several minutes.
 
 ## Bootable USB and persistence
 
@@ -85,6 +85,6 @@ Workflow artifacts are temporary downloads and expire according to GitHub Action
 
 - Desktop builds require the matching external Libretro core artifact; the Live ISO includes Beetle PSX.
 - Per-game profiles and a controller-remapping UI are not implemented.
-- Physical-disc playback and dumping depend on optical-drive access, core support and, for dumping, cdrdao/ASPI configuration.
+- Physical-disc reading depends on the drive and OS permitting raw-sector access. Windows uses native IOCTLs; Linux requires cdrdao/toc2cue and optical-drive permissions.
 - Memory-card file compatibility ultimately depends on the selected core's memory-card implementation.
 - Only XRGB8888 and RGB565 video pixel formats are accepted.
