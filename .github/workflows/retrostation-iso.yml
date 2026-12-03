@@ -73,8 +73,19 @@ jobs:
           sudo lb binary
       - name: Add UEFI boot support
         run: |
-          set -euo pipefail
+          set -euxo pipefail
+          # live-build removes build-only packages from its chroot; make sure
+          # the host-side EFI tooling is installed after the ISO build.
+          sudo apt-get update
+          sudo apt-get install -y grub-common grub-efi-amd64-bin dosfstools mtools xorriso
+          command -v grub-mkstandalone
+          command -v mkfs.vfat
+          command -v mmd
+          command -v mcopy
+          command -v xorriso
           ISO="$(find . -maxdepth 1 -type f -name '*.iso' -print -quit)"
+          echo "Input ISO: $ISO"
+          ls -lh "$ISO"
           test -n "$ISO"
           KERNEL="$(basename "$(find binary/live -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit)")"
           INITRD="$(basename "$(find binary/live -maxdepth 1 -type f -name 'initrd.img-*' -print -quit)")"
@@ -93,6 +104,7 @@ jobs:
           }
           EOF
 
+          echo "Generating standalone GRUB EFI executable"
           grub-mkstandalone \
             --format=x86_64-efi \
             --output="$WORK/BOOTX64.EFI" \
@@ -101,6 +113,7 @@ jobs:
             --modules="part_gpt part_msdos fat iso9660 normal linux search search_fs_file configfile" \
             "boot/grub/grub.cfg=$WORK/grub.cfg"
           test -s "$WORK/BOOTX64.EFI"
+          file "$WORK/BOOTX64.EFI"
 
           EFI_IMG="$WORK/efiboot.img"
           truncate -s 16M "$EFI_IMG"
@@ -111,6 +124,7 @@ jobs:
           mdir -i "$EFI_IMG" ::/EFI/BOOT
 
           OUT="${ISO%.iso}.uefi.iso"
+          echo "Attaching EFI boot image to hybrid ISO"
           sudo xorriso \
             -indev "$ISO" \
             -outdev "$OUT" \
