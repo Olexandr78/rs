@@ -1747,6 +1747,20 @@ private:
     }
 
     bool retainDiscFilesInMemory(const QString &root, QString *error) {
+        if (!discRamUsesPhysicalRamDisk_ && !discRamCache_.isEmpty()) {
+            qint64 cachedBytes = 0;
+            for (auto it = discRamCache_.cbegin(); it != discRamCache_.cend(); ++it) {
+                if (cachedBytes > 2ll * 1024ll * 1024ll * 1024ll - it.value().size()) {
+                    if (error) *error = "Disc image is larger than the 2 GiB RAM-cache safety limit.";
+                    discRamCache_.clear();
+                    return false;
+                }
+                cachedBytes += it.value().size();
+            }
+            discRamBytes_ = cachedBytes;
+            g_discRamFiles = &discRamCache_;
+            return cachedBytes > 0;
+        }
         QDirIterator it(root, QDir::Files, QDirIterator::Subdirectories);
         qint64 totalBytes = 0;
         while (it.hasNext()) {
@@ -1883,6 +1897,8 @@ private:
         bool readOk=true;
         QString failure;
         QStringList createdTrackFiles;
+        qint64 ramTrackBytes = 0;
+        const bool memoryOnly = launchAfterDump && !discRamUsesPhysicalRamDisk_;
         for(int t=0;t<trackCount&&readOk;++t) {
             const TRACK_DATA &track=toc.TrackData[t];
             const qint64 first=addressToLba(track.Address);
@@ -1893,10 +1909,22 @@ private:
             const bool isData=(track.Control&0x04)!=0;
             const QString trackName=QString("%1_track%2.bin").arg(base).arg(int(track.TrackNumber),2,10,QChar('0'));
             const QString trackPath=QDir(folder).filePath(trackName);
-            createdTrackFiles<<trackPath;
-            QFile output(trackPath);
-            if(!output.open(QIODevice::WriteOnly|QIODevice::Truncate)) {
-                readOk=false; failure="Cannot create "+trackPath; break;
+            QFile output;
+            QByteArray trackData;
+            const qint64 expectedTrackBytes = (next-first)*2352;
+            if (memoryOnly) {
+                if (expectedTrackBytes <= 0 ||
+                    ramTrackBytes > 2ll*1024ll*1024ll*1024ll-expectedTrackBytes) {
+                    readOk=false; failure="Disc is larger than the 2 GiB RAM-cache safety limit."; break;
+                }
+                ramTrackBytes += expectedTrackBytes;
+                trackData.reserve(qsizetype(expectedTrackBytes));
+            } else {
+                createdTrackFiles<<trackPath;
+                output.setFileName(trackPath);
+                if(!output.open(QIODevice::WriteOnly|QIODevice::Truncate)) {
+                    readOk=false; failure="Cannot create "+trackPath; break;
+                }
             }
             cueText += QString("FILE \"%1\" BINARY\n  TRACK %2 %3\n    INDEX 01 00:00:00\n")
                 .arg(trackName)
@@ -1918,12 +1946,22 @@ private:
                         ". Windows error: "+QString::number(GetLastError());
                     break;
                 }
-                if(output.write(raw)!=raw.size()) {
+                if (memoryOnly) {
+                    trackData.append(raw);
+                } else if(output.write(raw)!=raw.size()) {
                     readOk=false; failure="Could not write track image "+trackName; break;
                 }
                 lba+=count;
             }
-            output.close();
+            if (output.isOpen()) output.close();
+            if (memoryOnly && readOk) {
+                if (trackData.size() != expectedTrackBytes) {
+                    readOk=false;
+                    failure="Incomplete in-memory track: "+trackName;
+                } else {
+                    discRamCache_.insert(rsVfsKey(trackPath),std::move(trackData));
+                }
+            }
             if(!readOk) for(const QString &partial:createdTrackFiles) QFile::remove(partial);
             progress.setValue(t+1);
             QCoreApplication::processEvents();
@@ -1931,18 +1969,24 @@ private:
         CloseHandle(drive);
         if(!readOk) {
             QFile::remove(cuePath);
+            if (launchAfterDump) releaseDiscRamWorkspace();
             QMessageBox::critical(this,"CD read failed",failure+
                 "\n\nThe drive may not support raw reads, or the disc may be damaged. No incomplete game was added to Saved Games.");
             return;
         }
-        QFile cue(cuePath);
         const QByteArray cueBytes=cueText.toUtf8();
-        if(!cue.open(QIODevice::WriteOnly|QIODevice::Text)||cue.write(cueBytes)!=cueBytes.size()) {
-            for(const QString &partial:createdTrackFiles) QFile::remove(partial);
-            QMessageBox::critical(this,"CUE creation failed","The tracks were read, but the CUE descriptor could not be written. Partial track files were removed.");
-            return;
+        if (memoryOnly) {
+            discRamCache_.insert(rsVfsKey(cuePath),cueBytes);
+        } else {
+            QFile cue(cuePath);
+            if(!cue.open(QIODevice::WriteOnly|QIODevice::Text)||cue.write(cueBytes)!=cueBytes.size()) {
+                for(const QString &partial:createdTrackFiles) QFile::remove(partial);
+                if (launchAfterDump) releaseDiscRamWorkspace();
+                QMessageBox::critical(this,"CUE creation failed","The tracks were read, but the CUE descriptor could not be written. Partial track files were removed.");
+                return;
+            }
+            cue.close();
         }
-        cue.close();
         if(launchAfterDump) {
             QString cacheError;
             if(!retainDiscFilesInMemory(folder,&cacheError)) {
@@ -2036,6 +2080,27 @@ private:
         }
         if(isPhysicalSource(gamePath_)) {
             dumpPhysicalDisc(gamePath_,false);
+            return;
+        }
+        if (discRamWorkspace_ && !discRamCache_.isEmpty() &&
+            QFileInfo(gamePath_).absolutePath() == QFileInfo(discRamWorkspace_->path()).absoluteFilePath()) {
+            const QString folder=QDir(savedGamesRoot_).filePath(QFileInfo(gamePath_).completeBaseName());
+            if (!QDir().mkpath(folder)) {
+                QMessageBox::critical(this,"Save game to computer","Could not create the Saved Games destination.");
+                return;
+            }
+            for (auto it=discRamCache_.cbegin(); it!=discRamCache_.cend(); ++it) {
+                const QString destination=QDir(folder).filePath(QFileInfo(it.key()).fileName());
+                QSaveFile output(destination);
+                if (!output.open(QIODevice::WriteOnly) ||
+                    output.write(it.value()) != it.value().size() || !output.commit()) {
+                    QMessageBox::critical(this,"Save game to computer",
+                        "Could not write a RAM-cached disc file:\n"+destination);
+                    return;
+                }
+            }
+            scanSavedGames();
+            statusBar()->showMessage("RAM disc copied into Saved Games: "+QFileInfo(gamePath_).completeBaseName(),6000);
             return;
         }
         if(!QFileInfo::exists(gamePath_)) {
