@@ -87,13 +87,24 @@ jobs:
           echo "Input ISO: $ISO"
           ls -lh "$ISO"
           test -n "$ISO"
-          KERNEL="$(basename "$(find binary/live -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit)")"
-          INITRD="$(basename "$(find binary/live -maxdepth 1 -type f -name 'initrd.img-*' -print -quit)")"
-          test -n "$KERNEL"
-          test -n "$INITRD"
-
           WORK="$RUNNER_TEMP/retrostation-uefi"
           mkdir -p "$WORK"
+
+          # live-build consumes/moves the staging files while creating the ISO.
+          # Read the final boot files from the ISO itself, not binary/live.
+          echo "Inspecting the actual ISO /live directory"
+          xorriso -indev "$ISO" -ls /live
+          mkdir -p "$WORK/live"
+          xorriso -osirrox on -indev "$ISO" -extract /live "$WORK/live"
+          echo "Extracted live boot files:"
+          find "$WORK/live" -maxdepth 2 -type f -printf '%P\\n' | sort
+          KERNEL_PATH="$(find "$WORK/live" -maxdepth 2 -type f \\( -name 'vmlinuz' -o -name 'vmlinuz-*' \\) -print -quit)"
+          INITRD_PATH="$(find "$WORK/live" -maxdepth 2 -type f \\( -name 'initrd.img' -o -name 'initrd.img-*' -o -name 'initrd' \\) -print -quit)"
+          test -n "$KERNEL_PATH"
+          test -n "$INITRD_PATH"
+          KERNEL="$(basename "$KERNEL_PATH")"
+          INITRD="$(basename "$INITRD_PATH")"
+          echo "Using kernel /live/$KERNEL and initrd /live/$INITRD"
           cat > "$WORK/grub.cfg" <<EOF
           set timeout=5
           set default=0
