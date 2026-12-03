@@ -202,6 +202,10 @@ static int64_t RETRO_CALLCONV rsVfsWrite(struct retro_vfs_file_handle *stream, c
     return stream->file.write(static_cast<const char *>(buffer),
         qint64(qMin<uint64_t>(length, uint64_t(std::numeric_limits<qint64>::max()))));
 }
+static int64_t RETRO_CALLCONV rsVfsTruncate(struct retro_vfs_file_handle *stream, int64_t length) {
+    if (!stream || stream->memoryBacked || length < 0) return -1;
+    return stream->file.resize(length) ? length : -1;
+}
 static int RETRO_CALLCONV rsVfsFlush(struct retro_vfs_file_handle *stream) {
     if (!stream) return -1;
     return stream->memoryBacked || stream->file.flush() ? 0 : -1;
@@ -269,6 +273,7 @@ static void rsInitVfs() {
     g_retroVfs.size = rsVfsSize;
     g_retroVfs.tell = rsVfsTell;
     g_retroVfs.seek = rsVfsSeek;
+    g_retroVfs.truncate = rsVfsTruncate;
     g_retroVfs.read = rsVfsRead;
     g_retroVfs.write = rsVfsWrite;
     g_retroVfs.flush = rsVfsFlush;
