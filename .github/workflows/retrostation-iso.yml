@@ -19,7 +19,7 @@ jobs:
       - name: Install live-build
         run: |
           sudo apt-get update
-          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools cpio debian-archive-keyring isolinux syslinux-common syslinux-utils
+          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin mtools cpio debian-archive-keyring isolinux syslinux-common syslinux-utils dosfstools
       - name: Configure Debian Live
         run: |
           mkdir -p config/package-lists config/includes.chroot/opt/retrostation config/hooks/live
@@ -28,13 +28,6 @@ jobs:
           LB_SECURITY=false lb config --mode debian --keyring-packages debian-archive-keyring --bootstrap-keyring debian-archive-keyring --distribution bookworm --archive-areas "main contrib non-free-firmware" --binary-images iso-hybrid --bootappend-live "boot=live components persistence quiet splash" --debian-installer false --linux-packages none --apt-recommends false --mirror-bootstrap http://deb.debian.org/debian --mirror-chroot http://deb.debian.org/debian --mirror-binary http://deb.debian.org/debian --security false
           grep -q '^LB_SECURITY=' config/chroot && sed -i 's/^LB_SECURITY=.*/LB_SECURITY="false"/' config/chroot || echo 'LB_SECURITY="false"' >> config/chroot
           grep -q '^LB_SECURITY=' config/chroot && sed -i 's/^LB_SECURITY=.*/LB_SECURITY="false"/' config/chroot || true
-          # Ubuntu live-build does not accept the bootloader option on the command line.
-          # Set the supported config variable consumed by the binary stage.
-          if grep -q '^LB_BOOTLOADERS=' config/common; then
-            sed -i 's/^LB_BOOTLOADERS=.*/LB_BOOTLOADERS="syslinux grub-efi"/' config/common
-          else
-            echo 'LB_BOOTLOADERS="syslinux grub-efi"' >> config/common
-          fi
       - name: Prepare BIOS bootloader files (UEFI configured separately)
         run: |
           mkdir -p config/bootloaders
@@ -78,6 +71,58 @@ jobs:
           sudo test -n "$(find binary/live -maxdepth 1 -type f -name 'initrd.img-*' -print -quit)"
 
           sudo lb binary
+      - name: Add UEFI boot support
+        run: |
+          set -euo pipefail
+          ISO="$(find . -maxdepth 1 -type f -name '*.iso' -print -quit)"
+          test -n "$ISO"
+          KERNEL="$(basename "$(find binary/live -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit)")"
+          INITRD="$(basename "$(find binary/live -maxdepth 1 -type f -name 'initrd.img-*' -print -quit)")"
+          test -n "$KERNEL"
+          test -n "$INITRD"
+
+          WORK="$RUNNER_TEMP/retrostation-uefi"
+          mkdir -p "$WORK"
+          cat > "$WORK/grub.cfg" <<EOF
+          set timeout=5
+          set default=0
+          menuentry "RetroStation Live" {
+              search --no-floppy --file --set=root /live/$KERNEL
+              linux /live/$KERNEL boot=live components persistence quiet splash
+              initrd /live/$INITRD
+          }
+          EOF
+
+          grub-mkstandalone \
+            --format=x86_64-efi \
+            --output="$WORK/BOOTX64.EFI" \
+            --locales="" \
+            --fonts="" \
+            --modules="part_gpt part_msdos fat iso9660 normal linux search search_fs_file configfile" \
+            "boot/grub/grub.cfg=$WORK/grub.cfg"
+          test -s "$WORK/BOOTX64.EFI"
+
+          EFI_IMG="$WORK/efiboot.img"
+          truncate -s 16M "$EFI_IMG"
+          mkfs.vfat "$EFI_IMG"
+          mmd -i "$EFI_IMG" ::/EFI
+          mmd -i "$EFI_IMG" ::/EFI/BOOT
+          mcopy -i "$EFI_IMG" "$WORK/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+          mdir -i "$EFI_IMG" ::/EFI/BOOT
+
+          OUT="${ISO%.iso}.uefi.iso"
+          sudo xorriso \
+            -indev "$ISO" \
+            -outdev "$OUT" \
+            -map "$EFI_IMG" /boot/grub/efiboot.img \
+            -boot_image any replay \
+            -append_partition 2 0xef "$EFI_IMG" \
+            -boot_image any next \
+            -boot_image any efi_path=/boot/grub/efiboot.img \
+            -commit
+          sudo mv "$OUT" "$ISO"
+          sudo chown "$USER":"$USER" "$ISO"
+          test -s "$ISO"
       - name: Verify generated hybrid ISO
         run: |
           ISO="$(find . -maxdepth 1 -type f -name '*.iso' -print -quit)"
@@ -87,6 +132,9 @@ jobs:
           xorriso -indev "$ISO" -report_el_torito plain | tee eltorito.txt
           grep -q "BIOS" eltorito.txt
           grep -q "UEFI" eltorito.txt
+          mkdir -p "$RUNNER_TEMP/iso-check"
+          xorriso -osirrox on -indev "$ISO" -extract /boot/grub/efiboot.img "$RUNNER_TEMP/iso-check/efiboot.img"
+          mdir -i "$RUNNER_TEMP/iso-check/efiboot.img" ::/EFI/BOOT/BOOTX64.EFI
           sha256sum "$ISO"
       - name: Publish ISO artifact
         uses: actions/upload-artifact@v4
