@@ -97,9 +97,9 @@ jobs:
           mkdir -p "$WORK/live"
           xorriso -osirrox on -indev "$ISO" -extract /live "$WORK/live"
           echo "Extracted live boot files:"
-          find "$WORK/live" -maxdepth 2 -type f -printf '%P\\n' | sort
-          KERNEL_PATH="$(find "$WORK/live" -maxdepth 2 -type f \\( -name 'vmlinuz' -o -name 'vmlinuz-*' \\) -print -quit)"
-          INITRD_PATH="$(find "$WORK/live" -maxdepth 2 -type f \\( -name 'initrd.img' -o -name 'initrd.img-*' -o -name 'initrd' \\) -print -quit)"
+          find "$WORK/live" -maxdepth 2 -type f -printf '%P\n' | sort
+          KERNEL_PATH="$(find "$WORK/live" -maxdepth 2 -type f \( -name 'vmlinuz' -o -name 'vmlinuz-*' \) -print -quit)"
+          INITRD_PATH="$(find "$WORK/live" -maxdepth 2 -type f \( -name 'initrd.img' -o -name 'initrd.img-*' -o -name 'initrd' \) -print -quit)"
           test -n "$KERNEL_PATH"
           test -n "$INITRD_PATH"
           KERNEL="$(basename "$KERNEL_PATH")"
