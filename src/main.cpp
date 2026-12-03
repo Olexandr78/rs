@@ -145,6 +145,9 @@ static struct retro_vfs_file_handle *RETRO_CALLCONV rsVfsOpen(const char *path, 
     }
     return handle;
 }
+static const char *RETRO_CALLCONV rsVfsGetPath(struct retro_vfs_file_handle *stream) {
+    return stream ? stream->pathUtf8.constData() : nullptr;
+}
 static int RETRO_CALLCONV rsVfsClose(struct retro_vfs_file_handle *stream) {
     if (!stream) return -1;
     if (stream->file.isOpen()) stream->file.close();
@@ -260,7 +263,7 @@ static retro_vfs_interface g_retroVfs{};
 static void rsInitVfs() {
     static bool initialized = false;
     if (initialized) return;
-    g_retroVfs.get_path = nullptr;
+    g_retroVfs.get_path = rsVfsGetPath;
     g_retroVfs.open = rsVfsOpen;
     g_retroVfs.close = rsVfsClose;
     g_retroVfs.size = rsVfsSize;
@@ -412,7 +415,7 @@ public:
             {"Фото", "▧", {"Открыть скриншоты", "Сделать снимок экрана"}, {"screenshots", "screenshot"}},
             {"Музыка", "♫", {"Устройство вывода звука"}, {"audio-info"}},
             {"Видео", "▣", {"Полноэкранный режим", "Показать / скрыть HUD (F3)", "Вернуться в меню (не закрывая игру)"}, {"fullscreen", "hud", "home"}},
-            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Открыть физический диск (E:)", "Вернуться в игру", "Настройка клавиатуры и геймпада", "Запустить игру PS2", "Запустить диск PS2 (E:)", "АвтоНастройка PS2", "АвтоНастройка PS1 (ядро + BIOS)", "Папка игр PS2", "Быстрое сохранение (F5)", "Быстрая загрузка (F8)", "Сохранить состояние в файл", "Загрузить состояние из файла", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library-dialog", "saved", "physical", "resume", "input-settings", "launch-ps2", "launch-ps2-disc", "auto-setup", "ps1-auto-setup", "ps2-folder", "quick-save", "quick-load", "save-state", "load-state", "pause", "copy-game"}},
+            {"Игра", "◈", {"Запустить образ PS1", "Библиотека игр", "Сохранённые игры", "Загрузить физический диск PS1 в RAM (E:)", "Вернуться в игру", "Настройка клавиатуры и геймпада", "Запустить игру PS2", "Запустить диск PS2 (E:)", "АвтоНастройка PS2", "АвтоНастройка PS1 (ядро + BIOS)", "Папка игр PS2", "Быстрое сохранение (F5)", "Быстрая загрузка (F8)", "Сохранить состояние в файл", "Загрузить состояние из файла", "Пауза / продолжить", "Скопировать игру в Saved Games"}, {"launch", "library-dialog", "saved", "physical", "resume", "input-settings", "launch-ps2", "launch-ps2-disc", "auto-setup", "ps1-auto-setup", "ps2-folder", "quick-save", "quick-load", "save-state", "load-state", "pause", "copy-game"}},
             {"Недавние", "◷", {"Открыть недавно запущенную игру", "Библиотека игр"}, {"recent-game", "library-dialog"}},
             {"Сеть", "◎", {"Открыть папку RetroStation", "Показать карту папок"}, {"open-root", "settings"}}
         };
@@ -848,6 +851,7 @@ private:
     QHash<QString,QByteArray> discRamCache_;
     bool discRamUsesPhysicalRamDisk_ = false;
     bool preserveDiscRamWorkspaceOnStop_ = false;
+    qint64 discRamBytes_ = 0;
     QString libraryRoot_;
     QListWidget *libraryList_ = nullptr;
     QListWidget *savedList_ = nullptr;
@@ -1649,7 +1653,11 @@ private:
         bool accepted=false;
         const QString device=QInputDialog::getItem(this,"Read PlayStation CD",
             "Select the physical CD/DVD drive. RetroStation will read the disc into a CUE/BIN image before starting it:",
-            drives,0,false,&accepted);
+#ifdef Q_OS_WIN
+            drives, qMax(0, drives.indexOf(QStringLiteral("\\\\.\\E:"))), false, &accepted);
+#else
+            drives, 0, false, &accepted);
+#endif
         if(!accepted||device.isEmpty()) return;
         if(!core_.isLoaded()) selectCore();
         if(!core_.isLoaded()) return;
@@ -1668,6 +1676,7 @@ private:
         discRamCache_.clear();
         discRamWorkspace_.reset();
         discRamUsesPhysicalRamDisk_ = false;
+        discRamBytes_ = 0;
         QString ramRoot;
 #ifdef Q_OS_WIN
         const DWORD mask = GetLogicalDrives();
@@ -1734,6 +1743,7 @@ private:
 #ifdef Q_OS_WIN
         if (!discRamUsesPhysicalRamDisk_) g_discRamFiles = &discRamCache_;
 #endif
+        discRamBytes_ = totalBytes;
         if (totalBytes == 0) {
             if (error) *error = "The disc reader produced no image files.";
             return false;
@@ -1746,6 +1756,7 @@ private:
         if (g_discRamFiles == &discRamCache_) g_discRamFiles = nullptr;
         discRamWorkspace_.reset();
         discRamUsesPhysicalRamDisk_ = false;
+        discRamBytes_ = 0;
     }
 
     void dumpPhysicalDisc(const QString &selectedDevice, bool launchAfterDump) {
@@ -1907,8 +1918,8 @@ private:
             }
             if(startGame(cuePath))
                 statusBar()->showMessage(QString("Disc loaded into %1 (%2 MiB): %3")
-                    .arg(discRamUsesPhysicalRamDisk_?"RAM disk":"RAM cache")
-                    .arg(QFileInfo(cuePath).size()/1024/1024)
+                    .arg(discRamUsesPhysicalRamDisk_?"RAM disk":"RAM cache (Windows memory copy)")
+                    .arg(discRamBytes_/1024/1024)
                     .arg(QFileInfo(cuePath).fileName()),8000);
             else
                 releaseDiscRamWorkspace();
