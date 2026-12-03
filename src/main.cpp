@@ -56,6 +56,8 @@
 #include <QSaveFile>
 #include <QProcess>
 #include <QProgressDialog>
+#include <QTemporaryDir>
+#include <memory>
 #ifdef Q_OS_WIN
 #ifndef _AMD64_
 #define _AMD64_
@@ -632,6 +634,10 @@ private:
     QString gamePath_;
     QString cardPath_;
     QString saveRamPath_;
+    std::unique_ptr<QTemporaryDir> discRamWorkspace_;
+    QHash<QString,QByteArray> discRamCache_;
+    bool discRamUsesPhysicalRamDisk_ = false;
+    bool preserveDiscRamWorkspaceOnStop_ = false;
     QString libraryRoot_;
     QListWidget *libraryList_ = nullptr;
     QListWidget *savedList_ = nullptr;
@@ -1448,7 +1454,88 @@ private:
 #endif
     }
 
+    QString createDiscRamWorkspace() {
+        discRamCache_.clear();
+        discRamWorkspace_.reset();
+        discRamUsesPhysicalRamDisk_ = false;
+        QString ramRoot;
+#ifdef Q_OS_WIN
+        const DWORD mask = GetLogicalDrives();
+        for (int i = 0; i < 26; ++i) {
+            if (!(mask & (1u << i))) continue;
+            wchar_t root[] = L"A:\\";
+            root[0] = wchar_t(L'A' + i);
+            if (GetDriveTypeW(root) == DRIVE_RAMDISK) {
+                ramRoot = QString::fromWCharArray(root);
+                discRamUsesPhysicalRamDisk_ = true;
+                break;
+            }
+        }
+        if (ramRoot.isEmpty())
+            ramRoot = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+#else
+        ramRoot = "/dev/shm";
+        if (!QFileInfo(ramRoot).isDir() || !QFileInfo(ramRoot).isWritable())
+            ramRoot = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+        else
+            discRamUsesPhysicalRamDisk_ = true; // Linux tmpfs is RAM-backed.
+#endif
+        if (ramRoot.isEmpty()) return {};
+        discRamWorkspace_ = std::make_unique<QTemporaryDir>(
+            QDir(ramRoot).filePath("RetroStation-Disc-XXXXXX"));
+        if (!discRamWorkspace_->isValid()) {
+            discRamWorkspace_.reset();
+            return {};
+        }
+        return discRamWorkspace_->path();
+    }
+
+    bool retainDiscFilesInMemory(const QString &root, QString *error) {
+        QDirIterator it(root, QDir::Files, QDirIterator::Subdirectories);
+        qint64 totalBytes = 0;
+        while (it.hasNext()) {
+            const QString path = it.next();
+            const qint64 size = QFileInfo(path).size();
+            if (size < 0 || totalBytes > 2ll * 1024ll * 1024ll * 1024ll - size) {
+                if (error) *error = "Disc image is larger than the 2 GiB RAM-cache safety limit.";
+                discRamCache_.clear();
+                return false;
+            }
+            totalBytes += size;
+#ifdef Q_OS_WIN
+            // Keep a second in-process copy when Windows has no RAM-disk driver.
+            if (!discRamUsesPhysicalRamDisk_) {
+                QFile file(path);
+                if (!file.open(QIODevice::ReadOnly)) {
+                    if (error) *error = "Could not preload a disc track into memory: " + path;
+                    discRamCache_.clear();
+                    return false;
+                }
+                QByteArray bytes = file.readAll();
+                if (bytes.size() != size) {
+                    if (error) *error = "Incomplete RAM preload for: " + path;
+                    discRamCache_.clear();
+                    return false;
+                }
+                discRamCache_.insert(path, std::move(bytes));
+            }
+#endif
+        }
+        if (totalBytes == 0) {
+            if (error) *error = "The disc reader produced no image files.";
+            return false;
+        }
+        return true;
+    }
+
+    void releaseDiscRamWorkspace() {
+        discRamCache_.clear();
+        discRamWorkspace_.reset();
+        discRamUsesPhysicalRamDisk_ = false;
+    }
+
     void dumpPhysicalDisc(const QString &selectedDevice, bool launchAfterDump) {
+        if (launchAfterDump && gameLoaded_) stopGame();
         if(discDumpProcess_ && discDumpProcess_->state()!=QProcess::NotRunning) {
             QMessageBox::information(this,"Disc copy","A disc read is already running.");
             return;
@@ -1473,20 +1560,32 @@ private:
             defaultName=QString("PlayStation Disc %1").arg(QFileInfo(selectedDevice).fileName());
 #endif
         }
-        const QString tocPath=QFileDialog::getSaveFileName(this,"Read physical PlayStation CD",
-            QDir(savedGamesRoot_).filePath(defaultName+".toc"),"Disc TOC (*.toc)");
-        if(tocPath.isEmpty()) return;
-        const QString normalizedToc=tocPath.endsWith(".toc",Qt::CaseInsensitive)?tocPath:tocPath+".toc";
-        const QFileInfo tocInfo(normalizedToc);
-        const QString folder=tocInfo.absolutePath();
-        const QString base=tocInfo.completeBaseName();
+        QString folder;
+        QString base;
+        if (launchAfterDump) {
+            folder = createDiscRamWorkspace();
+            if (folder.isEmpty()) {
+                QMessageBox::critical(this,"Disc-to-RAM","Could not create a temporary RAM-backed workspace.");
+                return;
+            }
+            base = "PlayStationDisc";
+        } else {
+            const QString tocPath=QFileDialog::getSaveFileName(this,"Save physical PlayStation CD",
+                QDir(savedGamesRoot_).filePath(defaultName+".toc"),"Disc TOC (*.toc)");
+            if(tocPath.isEmpty()) return;
+            const QString normalized=tocPath.endsWith(".toc",Qt::CaseInsensitive)?tocPath:tocPath+".toc";
+            const QFileInfo tocInfo(normalized);
+            folder=tocInfo.absolutePath();
+            base=tocInfo.completeBaseName();
+            const QString relativeFolder=QDir(savedGamesRoot_).relativeFilePath(folder);
+            if(relativeFolder==".."||relativeFolder.startsWith("../")||relativeFolder.startsWith("..\\")) {
+                QMessageBox::warning(this,"Saved Games","Choose a destination inside the Saved Games folder.");
+                return;
+            }
+        }
+        const QString normalizedToc=QDir(folder).filePath(base+".toc");
         const QString binPath=QDir(folder).filePath(base+".bin");
         const QString cuePath=QDir(folder).filePath(base+".cue");
-        const QString relativeFolder=QDir(savedGamesRoot_).relativeFilePath(folder);
-        if(relativeFolder==".."||relativeFolder.startsWith("../")||relativeFolder.startsWith("..\\")) {
-            QMessageBox::warning(this,"Saved Games","Choose a destination inside the Saved Games folder.");
-            return;
-        }
         QDir().mkpath(folder);
 #ifdef Q_OS_WIN
         HANDLE drive=CreateFileW(reinterpret_cast<LPCWSTR>(device.utf16()),GENERIC_READ,
@@ -1585,11 +1684,22 @@ private:
             return;
         }
         cue.close();
-        scanSavedGames();
         if(launchAfterDump) {
+            QString cacheError;
+            if(!retainDiscFilesInMemory(folder,&cacheError)) {
+                releaseDiscRamWorkspace();
+                QMessageBox::critical(this,"Disc-to-RAM","Could not preload the complete disc into RAM.\n\n"+cacheError);
+                return;
+            }
             if(startGame(cuePath))
-                statusBar()->showMessage("Physical PlayStation CD read and launched: "+QFileInfo(cuePath).fileName(),8000);
+                statusBar()->showMessage(QString("Disc loaded into %1 (%2 MiB): %3")
+                    .arg(discRamUsesPhysicalRamDisk_?"RAM disk":"RAM cache")
+                    .arg(QFileInfo(cuePath).size()/1024/1024)
+                    .arg(QFileInfo(cuePath).fileName()),8000);
+            else
+                releaseDiscRamWorkspace();
         } else {
+            scanSavedGames();
             statusBar()->showMessage("Physical PlayStation CD copied to Saved Games: "+QFileInfo(cuePath).fileName(),8000);
         }
         return;
@@ -1619,13 +1729,23 @@ private:
                     scanSavedGames();
                     return;
                 }
-                scanSavedGames();
                 if(launchAfterDump) {
+                    QString cacheError;
+                    if(!retainDiscFilesInMemory(QFileInfo(cuePath).absolutePath(),&cacheError)) {
+                        releaseDiscRamWorkspace();
+                        QMessageBox::critical(this,"Disc-to-RAM","Could not preload the complete disc into RAM.\n\n"+cacheError);
+                        return;
+                    }
                     if(!core_.isLoaded()) selectCore();
-                    if(!core_.isLoaded()) return;
+                    if(!core_.isLoaded()) { releaseDiscRamWorkspace(); return; }
                     if(startGame(cuePath))
-                        statusBar()->showMessage("Physical PlayStation CD read and launched: "+QFileInfo(cuePath).fileName(),8000);
+                        statusBar()->showMessage(QString("Disc loaded into %1: %2")
+                            .arg(discRamUsesPhysicalRamDisk_?"RAM disk":"RAM cache")
+                            .arg(QFileInfo(cuePath).fileName()),8000);
+                    else
+                        releaseDiscRamWorkspace();
                 } else {
+                    scanSavedGames();
                     statusBar()->showMessage("Physical PlayStation CD copied to Saved Games: "+QFileInfo(cuePath).fileName(),8000);
                 }
             });
@@ -2023,7 +2143,11 @@ private:
     }
 
     bool startGame(const QString &path) {
+        const bool keepDiscRam = discRamWorkspace_ &&
+            QFileInfo(path).absolutePath() == QFileInfo(discRamWorkspace_->path()).absoluteFilePath();
+        preserveDiscRamWorkspaceOnStop_ = keepDiscRam;
         stopGame();
+        preserveDiscRamWorkspaceOnStop_ = false;
         if (!coreInitialized_ || !coreLoadGame_) return false;
         if(!prepareCardForGame(path)) return false;
         const QByteArray encodedPath = path.toUtf8();
@@ -2243,6 +2367,7 @@ private:
             audioDevice_ = nullptr;
         }
         copyCardBack();
+        if (discRamWorkspace_ && !preserveDiscRamWorkspaceOnStop_) releaseDiscRamWorkspace();
         gamePath_.clear();
         if (surface_) surface_->setGameTitle(QString());
         if (stack_ && home_) stack_->setCurrentWidget(home_);
