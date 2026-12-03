@@ -94,6 +94,8 @@ struct retro_vfs_dir_handle {
     int index = -1;
     QFileInfo current;
     QByteArray currentName;
+    QStringList virtualNames;
+    bool virtualDirectory = false;
 };
 static QHash<QString,QByteArray> *g_discRamFiles = nullptr;
 
@@ -114,7 +116,7 @@ static struct retro_vfs_file_handle *RETRO_CALLCONV rsVfsOpen(const char *path, 
                           !(mode & RETRO_VFS_FILE_ACCESS_WRITE);
     if (readOnly && g_discRamFiles) {
         auto it = g_discRamFiles->constFind(handle->key);
-        if (it == g_discRamFiles->cend()) {
+        if (it == g_discRamFiles->cend() || handle->path.startsWith("ram://", Qt::CaseInsensitive)) {
             const QString wantedName = QFileInfo(handle->path).fileName();
             for (auto candidate = g_discRamFiles->cbegin(); candidate != g_discRamFiles->cend(); ++candidate) {
                 if (QFileInfo(candidate.key()).fileName().compare(wantedName, Qt::CaseInsensitive) == 0) {
@@ -221,7 +223,16 @@ static int RETRO_CALLCONV rsVfsStat(const char *path, int32_t *size) {
     const QString value = QString::fromUtf8(path);
     const QString key = rsVfsKey(value);
     if (g_discRamFiles) {
-        const auto it = g_discRamFiles->constFind(key);
+        auto it = g_discRamFiles->constFind(key);
+        if (it == g_discRamFiles->cend() || value.startsWith("ram://", Qt::CaseInsensitive)) {
+            const QString wantedName = QFileInfo(value).fileName();
+            for (auto candidate = g_discRamFiles->cbegin(); candidate != g_discRamFiles->cend(); ++candidate) {
+                if (QFileInfo(candidate.key()).fileName().compare(wantedName, Qt::CaseInsensitive) == 0) {
+                    it = candidate;
+                    break;
+                }
+            }
+        }
         if (it != g_discRamFiles->cend()) {
             if (size) *size = int32_t(qMin<qint64>(it.value().size(), std::numeric_limits<int32_t>::max()));
             return RETRO_VFS_STAT_IS_VALID;
@@ -239,15 +250,36 @@ static int RETRO_CALLCONV rsVfsMkdir(const char *path) {
     return QDir().mkpath(value) ? 0 : -1;
 }
 static struct retro_vfs_dir_handle *RETRO_CALLCONV rsVfsOpenDir(const char *path, bool includeHidden) {
-    if (!path || !QFileInfo(QString::fromUtf8(path)).isDir()) return nullptr;
+    if (!path) return nullptr;
+    const QString directory = QString::fromUtf8(path);
+    auto *handle = new retro_vfs_dir_handle;
+    if (directory.startsWith("ram://", Qt::CaseInsensitive) && g_discRamFiles) {
+        handle->virtualDirectory = true;
+        for (auto it = g_discRamFiles->cbegin(); it != g_discRamFiles->cend(); ++it) {
+            const QString name = QFileInfo(it.key()).fileName();
+            if (includeHidden || !name.startsWith('.')) handle->virtualNames.append(name);
+        }
+        handle->virtualNames.removeDuplicates();
+        handle->virtualNames.sort(Qt::CaseInsensitive);
+        return handle;
+    }
+    if (!QFileInfo(directory).isDir()) {
+        delete handle;
+        return nullptr;
+    }
     QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System;
     if (includeHidden) filters |= QDir::Hidden;
-    auto *handle = new retro_vfs_dir_handle;
-    handle->entries = QDir(QString::fromUtf8(path)).entryInfoList(filters, QDir::Name);
+    handle->entries = QDir(directory).entryInfoList(filters, QDir::Name);
     return handle;
 }
 static bool RETRO_CALLCONV rsVfsReadDir(struct retro_vfs_dir_handle *stream) {
-    if (!stream || stream->index + 1 >= stream->entries.size()) return false;
+    if (!stream) return false;
+    if (stream->virtualDirectory) {
+        if (stream->index + 1 >= stream->virtualNames.size()) return false;
+        stream->currentName = stream->virtualNames.at(++stream->index).toUtf8();
+        return true;
+    }
+    if (stream->index + 1 >= stream->entries.size()) return false;
     stream->current = stream->entries.at(++stream->index);
     stream->currentName = stream->current.fileName().toUtf8();
     return true;
@@ -256,7 +288,7 @@ static const char *RETRO_CALLCONV rsVfsDirName(struct retro_vfs_dir_handle *stre
     return stream ? stream->currentName.constData() : nullptr;
 }
 static bool RETRO_CALLCONV rsVfsDirIsDir(struct retro_vfs_dir_handle *stream) {
-    return stream && stream->current.isDir();
+    return stream && !stream->virtualDirectory && stream->current.isDir();
 }
 static int RETRO_CALLCONV rsVfsCloseDir(struct retro_vfs_dir_handle *stream) {
     if (!stream) return -1;
@@ -1726,8 +1758,8 @@ private:
                 return false;
             }
             totalBytes += size;
-#ifdef Q_OS_WIN
-            // Keep a second in-process copy when Windows has no RAM-disk driver.
+            // If no OS RAM-backed filesystem is available, keep every disc file
+            // in the frontend's in-memory VFS and expose it through ram://.
             if (!discRamUsesPhysicalRamDisk_) {
                 QFile file(path);
                 if (!file.open(QIODevice::ReadOnly)) {
@@ -1743,11 +1775,8 @@ private:
                 }
                 discRamCache_.insert(rsVfsKey(path), std::move(bytes));
             }
-#endif
         }
-#ifdef Q_OS_WIN
         if (!discRamUsesPhysicalRamDisk_) g_discRamFiles = &discRamCache_;
-#endif
         discRamBytes_ = totalBytes;
         if (totalBytes == 0) {
             if (error) *error = "The disc reader produced no image files.";
@@ -1921,9 +1950,11 @@ private:
                 QMessageBox::critical(this,"Disc-to-RAM","Could not preload the complete disc into RAM.\n\n"+cacheError);
                 return;
             }
-            if(startGame(cuePath))
+            const QString corePath = discRamUsesPhysicalRamDisk_
+                ? cuePath : QStringLiteral("ram://retrostation/") + QFileInfo(cuePath).fileName();
+            if(startGame(cuePath,corePath))
                 statusBar()->showMessage(QString("Disc loaded into %1 (%2 MiB): %3")
-                    .arg(discRamUsesPhysicalRamDisk_?"RAM disk":"RAM cache (Windows memory copy)")
+                    .arg(discRamUsesPhysicalRamDisk_?"RAM disk":"RAM VFS")
                     .arg(discRamBytes_/1024/1024)
                     .arg(QFileInfo(cuePath).fileName()),8000);
             else
@@ -1968,9 +1999,12 @@ private:
                     }
                     if(!core_.isLoaded()) selectCore();
                     if(!core_.isLoaded()) { releaseDiscRamWorkspace(); return; }
-                    if(startGame(cuePath))
-                        statusBar()->showMessage(QString("Disc loaded into %1: %2")
-                            .arg(discRamUsesPhysicalRamDisk_?"RAM disk":"RAM cache")
+                    const QString corePath = discRamUsesPhysicalRamDisk_
+                        ? cuePath : QStringLiteral("ram://retrostation/") + QFileInfo(cuePath).fileName();
+                    if(startGame(cuePath,corePath))
+                        statusBar()->showMessage(QString("Disc loaded into %1 (%2 MiB): %3")
+                            .arg(discRamUsesPhysicalRamDisk_?"RAM disk":"RAM VFS")
+                            .arg(discRamBytes_/1024/1024)
                             .arg(QFileInfo(cuePath).fileName()),8000);
                     else
                         releaseDiscRamWorkspace();
@@ -2372,7 +2406,7 @@ private:
         saveRamPath_.clear();
     }
 
-    bool startGame(const QString &path) {
+    bool startGame(const QString &path, const QString &corePath = QString()) {
         const bool keepDiscRam = discRamWorkspace_ &&
             QFileInfo(path).absolutePath() == QFileInfo(discRamWorkspace_->path()).absoluteFilePath();
         preserveDiscRamWorkspaceOnStop_ = keepDiscRam;
@@ -2380,7 +2414,7 @@ private:
         preserveDiscRamWorkspaceOnStop_ = false;
         if (!coreInitialized_ || !coreLoadGame_) return false;
         if(!prepareCardForGame(path)) return false;
-        const QByteArray encodedPath = path.toUtf8();
+        const QByteArray encodedPath = (corePath.isEmpty() ? path : corePath).toUtf8();
         retro_game_info info{};
         info.path = encodedPath.constData();
         info.data = nullptr;
