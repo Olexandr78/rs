@@ -25,10 +25,17 @@ jobs:
           mkdir -p config/package-lists config/includes.chroot/opt/retrostation config/hooks/live
           cp -a src third_party tools CMakeLists.txt config/includes.chroot/opt/retrostation/
           chmod +x config/hooks/live/010-build-retrostation.hook.chroot
-          LB_SECURITY=false lb config --mode debian --keyring-packages debian-archive-keyring --bootstrap-keyring debian-archive-keyring --distribution bookworm --archive-areas "main contrib non-free-firmware" --binary-images iso-hybrid --bootloaders "syslinux grub-efi" --bootappend-live "boot=live components persistence quiet splash" --debian-installer false --linux-packages none --apt-recommends false --mirror-bootstrap http://deb.debian.org/debian --mirror-chroot http://deb.debian.org/debian --mirror-binary http://deb.debian.org/debian --security false
+          LB_SECURITY=false lb config --mode debian --keyring-packages debian-archive-keyring --bootstrap-keyring debian-archive-keyring --distribution bookworm --archive-areas "main contrib non-free-firmware" --binary-images iso-hybrid --bootappend-live "boot=live components persistence quiet splash" --debian-installer false --linux-packages none --apt-recommends false --mirror-bootstrap http://deb.debian.org/debian --mirror-chroot http://deb.debian.org/debian --mirror-binary http://deb.debian.org/debian --security false
           grep -q '^LB_SECURITY=' config/chroot && sed -i 's/^LB_SECURITY=.*/LB_SECURITY="false"/' config/chroot || echo 'LB_SECURITY="false"' >> config/chroot
           grep -q '^LB_SECURITY=' config/chroot && sed -i 's/^LB_SECURITY=.*/LB_SECURITY="false"/' config/chroot || true
-      - name: Prepare BIOS bootloader files
+          # Ubuntu live-build does not accept the bootloader option on the command line.
+          # Set the supported config variable consumed by the binary stage.
+          if grep -q '^LB_BOOTLOADERS=' config/common; then
+            sed -i 's/^LB_BOOTLOADERS=.*/LB_BOOTLOADERS="syslinux grub-efi"/' config/common
+          else
+            echo 'LB_BOOTLOADERS="syslinux grub-efi"' >> config/common
+          fi
+      - name: Prepare BIOS bootloader files (UEFI configured separately)
         run: |
           mkdir -p config/bootloaders
           THEME_DIR="$(find /usr/share/live/build -type d -path '*/bootloaders/isolinux' -print -quit)"
