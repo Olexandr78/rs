@@ -58,6 +58,8 @@
 #include <QProgressDialog>
 #include <QTemporaryDir>
 #include <memory>
+#include <cstring>
+#include <limits>
 #ifdef Q_OS_WIN
 #ifndef _AMD64_
 #define _AMD64_
@@ -78,6 +80,206 @@
 #endif
 
 #include "libretro.h"
+
+struct retro_vfs_file_handle {
+    QString path;
+    QString key;
+    QByteArray pathUtf8;
+    qint64 position = 0;
+    QFile file;
+    bool memoryBacked = false;
+};
+struct retro_vfs_dir_handle {
+    QFileInfoList entries;
+    int index = -1;
+    QFileInfo current;
+    QByteArray currentName;
+};
+static QHash<QString,QByteArray> *g_discRamFiles = nullptr;
+
+static QString rsVfsKey(const QString &path) {
+    QString key = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+#ifdef Q_OS_WIN
+    key = key.toCaseFolded();
+#endif
+    return key;
+}
+static struct retro_vfs_file_handle *RETRO_CALLCONV rsVfsOpen(const char *path, unsigned mode, unsigned) {
+    if (!path || !(mode & (RETRO_VFS_FILE_ACCESS_READ | RETRO_VFS_FILE_ACCESS_WRITE))) return nullptr;
+    auto *handle = new retro_vfs_file_handle;
+    handle->path = QDir::fromNativeSeparators(QString::fromUtf8(path));
+    handle->key = rsVfsKey(handle->path);
+    handle->pathUtf8 = QString::fromUtf8(path).toUtf8();
+    const bool readOnly = (mode & RETRO_VFS_FILE_ACCESS_READ) &&
+                          !(mode & RETRO_VFS_FILE_ACCESS_WRITE);
+    if (readOnly && g_discRamFiles) {
+        auto it = g_discRamFiles->constFind(handle->key);
+        if (it == g_discRamFiles->cend()) {
+            const QString wantedName = QFileInfo(handle->path).fileName();
+            for (auto candidate = g_discRamFiles->cbegin(); candidate != g_discRamFiles->cend(); ++candidate) {
+                if (QFileInfo(candidate.key()).fileName().compare(wantedName, Qt::CaseInsensitive) == 0) {
+                    handle->key = candidate.key();
+                    it = candidate;
+                    break;
+                }
+            }
+        }
+        if (it != g_discRamFiles->cend()) {
+            handle->memoryBacked = true;
+            return handle;
+        }
+    }
+    handle->file.setFileName(handle->path);
+    QIODevice::OpenMode flags = QIODevice::NotOpen;
+    if ((mode & RETRO_VFS_FILE_ACCESS_READ) && (mode & RETRO_VFS_FILE_ACCESS_WRITE))
+        flags = QIODevice::ReadWrite;
+    else if (mode & RETRO_VFS_FILE_ACCESS_READ)
+        flags = QIODevice::ReadOnly;
+    else
+        flags = QIODevice::WriteOnly;
+    if ((mode & RETRO_VFS_FILE_ACCESS_WRITE) && !(mode & RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING))
+        flags |= QIODevice::Truncate;
+    if (!handle->file.open(flags)) {
+        delete handle;
+        return nullptr;
+    }
+    return handle;
+}
+static int RETRO_CALLCONV rsVfsClose(struct retro_vfs_file_handle *stream) {
+    if (!stream) return -1;
+    if (stream->file.isOpen()) stream->file.close();
+    delete stream;
+    return 0;
+}
+static int64_t RETRO_CALLCONV rsVfsSize(struct retro_vfs_file_handle *stream) {
+    if (!stream) return -1;
+    if (stream->memoryBacked && g_discRamFiles) {
+        const auto it = g_discRamFiles->constFind(stream->key);
+        return it == g_discRamFiles->cend() ? -1 : int64_t(it.value().size());
+    }
+    return stream->file.size();
+}
+static int64_t RETRO_CALLCONV rsVfsTell(struct retro_vfs_file_handle *stream) {
+    if (!stream) return -1;
+    return stream->memoryBacked ? stream->position : stream->file.pos();
+}
+static int64_t RETRO_CALLCONV rsVfsSeek(struct retro_vfs_file_handle *stream, int64_t offset, int origin) {
+    if (!stream) return -1;
+    if (!stream->memoryBacked) {
+        qint64 target = offset;
+        if (origin == RETRO_VFS_SEEK_POSITION_CURRENT) target += stream->file.pos();
+        else if (origin == RETRO_VFS_SEEK_POSITION_END) target += stream->file.size();
+        else if (origin != RETRO_VFS_SEEK_POSITION_START) return -1;
+        return stream->file.seek(target) ? stream->file.pos() : -1;
+    }
+    qint64 target = offset;
+    if (origin == RETRO_VFS_SEEK_POSITION_CURRENT) target += stream->position;
+    else if (origin == RETRO_VFS_SEEK_POSITION_END) target += rsVfsSize(stream);
+    else if (origin != RETRO_VFS_SEEK_POSITION_START) return -1;
+    if (target < 0) return -1;
+    stream->position = target;
+    return target;
+}
+static int64_t RETRO_CALLCONV rsVfsRead(struct retro_vfs_file_handle *stream, void *buffer, uint64_t length) {
+    if (!stream || !buffer) return -1;
+    const qint64 request = qint64(qMin<uint64_t>(length, uint64_t(std::numeric_limits<qint64>::max())));
+    if (!stream->memoryBacked) return stream->file.read(static_cast<char *>(buffer), request);
+    if (!g_discRamFiles) return -1;
+    const auto it = g_discRamFiles->constFind(stream->key);
+    if (it == g_discRamFiles->cend() || stream->position < 0) return -1;
+    const QByteArray &bytes = it.value();
+    if (stream->position >= bytes.size()) return 0;
+    const qint64 count = qMin<qint64>(request, bytes.size() - stream->position);
+    std::memcpy(buffer, bytes.constData() + stream->position, size_t(count));
+    stream->position += count;
+    return count;
+}
+static int64_t RETRO_CALLCONV rsVfsWrite(struct retro_vfs_file_handle *stream, const void *buffer, uint64_t length) {
+    if (!stream || stream->memoryBacked || !buffer) return -1;
+    return stream->file.write(static_cast<const char *>(buffer),
+        qint64(qMin<uint64_t>(length, uint64_t(std::numeric_limits<qint64>::max()))));
+}
+static int RETRO_CALLCONV rsVfsFlush(struct retro_vfs_file_handle *stream) {
+    if (!stream) return -1;
+    return stream->memoryBacked || stream->file.flush() ? 0 : -1;
+}
+static int RETRO_CALLCONV rsVfsRemove(const char *path) {
+    return path && QFile::remove(QString::fromUtf8(path)) ? 0 : -1;
+}
+static int RETRO_CALLCONV rsVfsRename(const char *oldPath, const char *newPath) {
+    return oldPath && newPath && QFile::rename(QString::fromUtf8(oldPath), QString::fromUtf8(newPath)) ? 0 : -1;
+}
+static int RETRO_CALLCONV rsVfsStat(const char *path, int32_t *size) {
+    if (!path) return 0;
+    const QString value = QString::fromUtf8(path);
+    const QString key = rsVfsKey(value);
+    if (g_discRamFiles) {
+        const auto it = g_discRamFiles->constFind(key);
+        if (it != g_discRamFiles->cend()) {
+            if (size) *size = int32_t(qMin<qint64>(it.value().size(), std::numeric_limits<int32_t>::max()));
+            return RETRO_VFS_STAT_IS_VALID;
+        }
+    }
+    const QFileInfo info(value);
+    if (!info.exists()) return 0;
+    if (size) *size = int32_t(qMin<qint64>(info.size(), std::numeric_limits<int32_t>::max()));
+    return RETRO_VFS_STAT_IS_VALID | (info.isDir() ? RETRO_VFS_STAT_IS_DIRECTORY : 0);
+}
+static int RETRO_CALLCONV rsVfsMkdir(const char *path) {
+    if (!path) return -1;
+    const QString value = QString::fromUtf8(path);
+    if (QFileInfo(value).isDir()) return -2;
+    return QDir().mkpath(value) ? 0 : -1;
+}
+static struct retro_vfs_dir_handle *RETRO_CALLCONV rsVfsOpenDir(const char *path, bool includeHidden) {
+    if (!path || !QFileInfo(QString::fromUtf8(path)).isDir()) return nullptr;
+    QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System;
+    if (includeHidden) filters |= QDir::Hidden;
+    auto *handle = new retro_vfs_dir_handle;
+    handle->entries = QDir(QString::fromUtf8(path)).entryInfoList(filters, QDir::Name);
+    return handle;
+}
+static bool RETRO_CALLCONV rsVfsReadDir(struct retro_vfs_dir_handle *stream) {
+    if (!stream || stream->index + 1 >= stream->entries.size()) return false;
+    stream->current = stream->entries.at(++stream->index);
+    stream->currentName = stream->current.fileName().toUtf8();
+    return true;
+}
+static const char *RETRO_CALLCONV rsVfsDirName(struct retro_vfs_dir_handle *stream) {
+    return stream ? stream->currentName.constData() : nullptr;
+}
+static bool RETRO_CALLCONV rsVfsDirIsDir(struct retro_vfs_dir_handle *stream) {
+    return stream && stream->current.isDir();
+}
+static int RETRO_CALLCONV rsVfsCloseDir(struct retro_vfs_dir_handle *stream) {
+    if (!stream) return -1;
+    delete stream;
+    return 0;
+}
+static retro_vfs_interface g_retroVfs{};
+static void rsInitVfs() {
+    static bool initialized = false;
+    if (initialized) return;
+    g_retroVfs.get_path = nullptr;
+    g_retroVfs.open = rsVfsOpen;
+    g_retroVfs.close = rsVfsClose;
+    g_retroVfs.size = rsVfsSize;
+    g_retroVfs.tell = rsVfsTell;
+    g_retroVfs.seek = rsVfsSeek;
+    g_retroVfs.read = rsVfsRead;
+    g_retroVfs.write = rsVfsWrite;
+    g_retroVfs.flush = rsVfsFlush;
+    g_retroVfs.remove = rsVfsRemove;
+    g_retroVfs.rename = rsVfsRename;
+    g_retroVfs.stat = rsVfsStat;
+    g_retroVfs.mkdir = rsVfsMkdir;
+    g_retroVfs.opendir = rsVfsOpenDir;
+    g_retroVfs.readdir = rsVfsReadDir;
+    g_retroVfs.dirent_get_name = rsVfsDirName;
+    g_retroVfs.dirent_is_dir = rsVfsDirIsDir;
+    g_retroVfs.closedir = rsVfsCloseDir;
+    initialized = true;
+}
 
 class RetroStationWindow;
 namespace {
@@ -535,6 +737,14 @@ public:
 
     bool environment(unsigned command, void *data) {
         switch (command) {
+        case RETRO_ENVIRONMENT_GET_VFS_INTERFACE: {
+            if (!data) return false;
+            auto *info = static_cast<retro_vfs_interface_info *>(data);
+            if (info->required_interface_version > 3) return false;
+            rsInitVfs();
+            info->iface = &g_retroVfs;
+            return true;
+        }
         case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
             if (!data) return false;
             *static_cast<const char **>(data) = g_systemPath.constData();
@@ -1517,10 +1727,13 @@ private:
                     discRamCache_.clear();
                     return false;
                 }
-                discRamCache_.insert(path, std::move(bytes));
+                discRamCache_.insert(rsVfsKey(path), std::move(bytes));
             }
 #endif
         }
+#ifdef Q_OS_WIN
+        if (!discRamUsesPhysicalRamDisk_) g_discRamFiles = &discRamCache_;
+#endif
         if (totalBytes == 0) {
             if (error) *error = "The disc reader produced no image files.";
             return false;
@@ -1530,6 +1743,7 @@ private:
 
     void releaseDiscRamWorkspace() {
         discRamCache_.clear();
+        if (g_discRamFiles == &discRamCache_) g_discRamFiles = nullptr;
         discRamWorkspace_.reset();
         discRamUsesPhysicalRamDisk_ = false;
     }
